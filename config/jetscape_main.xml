@@ -623,6 +623,11 @@
       <dtau>0.1</dtau>
       <neta>1</neta>
       <deta>0</deta>
+      <!-- Only used when neta > 1 (full 3D+1 model); ignored for 2D+1/boost-invariant -->
+      <eta_min>0</eta_min>
+      <!-- 1 = energy_density channel is epsilon*tau (default, matches existing
+           etau75-trained models); 0 = raw epsilon, no tau division on read-back -->
+      <edensity_times_tau>1</edensity_times_tau>
     </FNO>
 
     <FNOROOIN>
