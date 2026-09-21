@@ -628,6 +628,12 @@
       <!-- 1 = energy_density channel is epsilon*tau (default, matches existing
            etau75-trained models); 0 = raw epsilon, no tau division on read-back -->
       <edensity_times_tau>1</edensity_times_tau>
+      <!-- Autoregressive rollout cap: how many ntau-length model windows to
+           chain per event (feeding each window's last step back in as the
+           next window's initial condition). 1 = single window (original
+           behavior); rollout stops early once the hottest cell cools to/below
+           freezeout_temperature regardless of this cap. -->
+      <max_rollout_windows>1</max_rollout_windows>
     </FNO>
 
     <FNOROOIN>
