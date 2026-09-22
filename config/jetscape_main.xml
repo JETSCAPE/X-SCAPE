@@ -625,9 +625,11 @@
       <deta>0</deta>
       <!-- Only used when neta > 1 (full 3D+1 model); ignored for 2D+1/boost-invariant -->
       <eta_min>0</eta_min>
-      <!-- 1 = energy_density channel is epsilon*tau (default, matches existing
-           etau75-trained models); 0 = raw epsilon, no tau division on read-back -->
-      <edensity_times_tau>1</edensity_times_tau>
+      <!-- Names the loc_libs/norm_utils.py Normalizer scheme applied to the
+           model's energy-density channel, so FnoHydro can invert it on
+           read-back. "none" (default) = raw epsilon, no transform. Only
+           "none" and "etau75_3d" are implemented; see FnoHydro.h. -->
+      <energy_density_normalization>none</energy_density_normalization>
       <!-- Autoregressive rollout cap: how many ntau-length model windows to
            chain per event (feeding each window's last step back in as the
            next window's initial condition). 1 = single window (original
