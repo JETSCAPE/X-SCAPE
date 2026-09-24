@@ -59,7 +59,13 @@ bmax 2.0                                  # maximum value of impact parameter
 #######################################
 # parameters for hydrodynamic evolution
 #######################################
-boost_invariant  0            # whether the simulation is boost-invariant 
+boost_invariant  0            # whether the simulation is boost-invariant
+# Only read when Initial_profile is 13 or 131 (3D-Glauber). Default (if
+# absent) is dynamic ON, which auto-sizes MUSIC's own grid to the actual
+# string extent -- causing a mismatch with any externally-configured
+# uniform grid (e.g. FnoHydro's ini/preeq sampling grid). Force OFF for
+# a uniform, predictable grid.
+dynamicGridDetermination  0
 # grid information
 Initial_time_tau_0 0.6        # starting time of the hydrodynamic 
                               # evolution (fm/c)
