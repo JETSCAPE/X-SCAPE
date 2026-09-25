@@ -20,4 +20,6 @@ rm -fr $folderName
 git clone https://github.com/chunshen1987/3dMCGlauber.git --branch JETSCAPE $folderName
 cd $folderName
 git checkout $commitHash
+# local patch: expose the centrality cut to the JETSCAPE wrapper
+git apply ../patches/3dMCGlauber_centrality.patch
 ./get_LHAPDF.sh

@@ -1,0 +1,37 @@
+diff --git a/src/EventGenerator.cpp b/src/EventGenerator.cpp
+index fd918a3..42eee73 100644
+--- a/src/EventGenerator.cpp
++++ b/src/EventGenerator.cpp
+@@ -249,6 +249,7 @@ std::vector< std::vector<real> > EventGenerator::generate_strings(
+     Npart_ = mc_glauber_ptr_->get_Npart();
+     auto Nstrings = (
+             mc_glauber_ptr_->decide_QCD_strings_production_second_stage());
++    Nstrings_ = Nstrings;
+     Ncoll_ = mc_glauber_ptr_->perform_string_production();
+     auto b = mc_glauber_ptr_->get_impact_parameter();
+     auto QCDstringList = mc_glauber_ptr_->get_QCD_strings_output_list();
+diff --git a/src/EventGenerator.h b/src/EventGenerator.h
+index c3f2fe2..284bc81 100644
+--- a/src/EventGenerator.h
++++ b/src/EventGenerator.h
+@@ -29,6 +29,7 @@ class EventGenerator {
+ 
+     int Ncoll_;
+     int Npart_;
++    int Nstrings_ = 0;
+     std::vector<double> HardPartonPosAndMomProj;
+     std::vector<double> HardPartonPosAndMomTarg;
+     double proj_t = 0, proj_x = 0, proj_y = 0, proj_z = 0;
+@@ -105,6 +106,12 @@ class EventGenerator {
+     std::vector<CollisionEvent> get_CollisionEventvector();
+     bool event_of_interest_trigger(const int Npart, const int Ncoll,
+                                    const int Nstrings) const;
++
++    //! apply the centrality cut from generateMinBiasEventList() to the
++    //! event produced by the last generate_strings() call
++    bool last_event_passes_centrality_cut() const {
++        return event_of_interest_trigger(Npart_, Ncoll_, Nstrings_);
++    }
+ };
+ 
+ };

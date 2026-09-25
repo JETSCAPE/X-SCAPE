@@ -84,11 +84,13 @@ void MCGlauberWrapper::InitTask() {
   para_temp_double = (GetXMLElementDouble({"IS", "MCGlauber", "b_max"}));
   mc_gen_->set_parameter("b_max", para_temp_double);
 
-  para_temp_double = (GetXMLElementDouble({"IS", "MCGlauber", "cenMin"}));
-  mc_gen_->set_parameter("cenMin", para_temp_double);
+  const double cenMin = GetXMLElementDouble({"IS", "MCGlauber", "cenMin"});
+  mc_gen_->set_parameter("cenMin", cenMin);
 
-  para_temp_double = (GetXMLElementDouble({"IS", "MCGlauber", "cenMax"}));
-  mc_gen_->set_parameter("cenMax", para_temp_double);
+  const double cenMax = GetXMLElementDouble({"IS", "MCGlauber", "cenMax"});
+  mc_gen_->set_parameter("cenMax", cenMax);
+  // same condition 3dMCGlauber uses to skip the min-bias estimator list
+  applyCentralityCut_ = !(cenMin < 1e-8 && 100. - cenMax < 1e-8);
 
   para_temp_int = (GetXMLElementInt(
       {"IS", "MCGlauber", "nucleon_configuration_from_file"}));
@@ -195,6 +197,20 @@ void MCGlauberWrapper::InitTask() {
 
   mc_gen_->print_parameter_list();
   mc_gen_->initializeGlauberModel();
+
+  if (applyCentralityCut_) {
+    if (generateOnlyPositions_) {
+      // strings are produced later by another module, so the Nstrings
+      // centrality estimator is not known here
+      JSWARN << "MCGlauber centrality cut [" << cenMin << ", " << cenMax
+             << "]% is not supported with generateOnlyPositions = 1 "
+             << "and will be ignored.";
+      applyCentralityCut_ = false;
+    } else {
+      // build the min-bias Nstrings distribution that defines the cut
+      mc_gen_->generateMinBiasEventList();
+    }
+  }
 }
 
 void MCGlauberWrapper::ClearTask() {
@@ -235,29 +251,41 @@ void MCGlauberWrapper::ExecuteTask() {
       std::exit(-1);
     }
   } else {
-    // Run 3DMCGlauber to generate initial hard positions and strings
+    // Run 3DMCGlauber to generate initial hard positions and strings,
+    // regenerating until the event passes the centrality cut
     try {
-      int iparticle = 0;
-      mc_gen_->generate_pre_events();  // TODO: change this function to
-                                       // generate_full_events
-      std::vector<MCGlb::CollisionEvent> collisionEvents =
-          (mc_gen_->get_CollisionEventvector());
-      ncoll_ = collisionEvents.size();
-      rand_int_ptr_ =
-          (std::make_shared<std::uniform_int_distribution<int>>(0, ncoll_ - 1));
-      while (iparticle < ncoll_) {
-        auto xvec = (collisionEvents[iparticle].get_collision_position());
-        binary_collision_t_.push_back(xvec[0]);
-        binary_collision_x_.push_back(xvec[1]);
-        binary_collision_y_.push_back(xvec[2]);
-        binary_collision_z_.push_back(xvec[3]);
-        iparticle++;
+      int nTrials = 0;
+      do {
+        ClearTask();
+        int iparticle = 0;
+        mc_gen_->generate_pre_events();  // TODO: change this function to
+                                         // generate_full_events
+        std::vector<MCGlb::CollisionEvent> collisionEvents =
+            (mc_gen_->get_CollisionEventvector());
+        ncoll_ = collisionEvents.size();
+        rand_int_ptr_ = (std::make_shared<std::uniform_int_distribution<int>>(
+            0, ncoll_ - 1));
+        while (iparticle < ncoll_) {
+          auto xvec = (collisionEvents[iparticle].get_collision_position());
+          binary_collision_t_.push_back(xvec[0]);
+          binary_collision_x_.push_back(xvec[1]);
+          binary_collision_y_.push_back(xvec[2]);
+          binary_collision_z_.push_back(xvec[3]);
+          iparticle++;
+        }
+        // Do not wound nucleons in Glauber code for case there is no
+        // energy subtraction in JETSCAPE mode (wound_nucleons=false)
+        bool hardCollisionFlag = false;
+        ini->GenerateStrings(hardCollisionFlag, event_id_);
+        nTrials++;
+      } while (applyCentralityCut_ &&
+               !mc_gen_->last_event_passes_centrality_cut());
+      if (applyCentralityCut_) {
+        JSINFO << "MCGlauber event " << event_id_
+               << " passed the centrality cut after " << nTrials
+               << " trial(s).";
       }
       event_id_++;
-      // Do not wound nucleons in Glauber code for case there is no
-      // energy subtraction in JETSCAPE mode (wound_nucleons=false)
-      bool hardCollisionFlag = false;
-      ini->GenerateStrings(hardCollisionFlag, event_id_ - 1);
     } catch (std::exception &err) {
       Jetscape::JSWARN << err.what();
       std::exit(-1);
