@@ -630,9 +630,16 @@ void MpiMusic::SetHydroGridInfo() {
 
   bulk_info.boost_invariant = music_hydro_ptr->is_boost_invariant();
 
+  // tau_min/dtau always come from the hydro's own solved grid, regardless
+  // of whether a preEq stage's frame count also needs folding into ntau --
+  // leaving them unset here (as the old code did for the
+  // flag_preEq_output_evo_to_memory==1 branch) left bulk_info.tau_min/dtau
+  // at EvolutionHistory's default-constructed 0, making TauMax() == 0 and
+  // CheckInRange() reject every real query tau, silently returning a
+  // zero-valued FluidCellInfo for any GetHydroInfo() call in that mode.
+  bulk_info.tau_min = music_hydro_ptr->get_hydro_tau0();
+  bulk_info.dtau = music_hydro_ptr->get_hydro_dtau();
   if (flag_preEq_output_evo_to_memory == 0) {
-    bulk_info.tau_min = music_hydro_ptr->get_hydro_tau0();
-    bulk_info.dtau = music_hydro_ptr->get_hydro_dtau();
     bulk_info.ntau = music_hydro_ptr->get_ntau();
   } else {
     bulk_info.ntau = music_hydro_ptr->get_ntau() + pre_eq_ptr->get_ntau();
