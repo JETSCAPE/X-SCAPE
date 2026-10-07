@@ -23,11 +23,48 @@
 #include <vector>
 #include <memory>
 #include <regex>
+#include <fstream>
+#include <algorithm>
 
 #include "JetScapeLogger.h"
 #include "MusicWrapper.h"
 #include "surfaceCell.h"
 #include "music_logo.h"
+
+namespace {
+// Exploratory diagnostic for a direct same-initial-state comparison against
+// FnoHydro's WritePeakTemperatureDiagnostics(): one row per native MUSIC tau
+// step, with the max energy density/temperature found anywhere on the grid
+// at that tau. Must run here (while bulk_info is still populated for the
+// current event) rather than from the driver after Exec() returns -- the
+// framework clears bulk_info as part of its own per-event cleanup before
+// control returns to the caller.
+int music_diag_event_counter = 0;
+
+void WriteMusicPeakTemperatureDiagnostics(const Jetscape::EvolutionHistory &bi) {
+  std::string out_path =
+      "music_peak_temperature_event" + std::to_string(music_diag_event_counter) + ".csv";
+  std::ofstream f(out_path);
+  f << "k,tau_fm,max_energy_density_GeV_fm3,max_temperature_GeV\n";
+  int neta_range = bi.boost_invariant ? 1 : bi.neta;
+  for (int k = 0; k < bi.ntau; ++k) {
+    double max_ed = 0.0, max_T = 0.0;
+    for (int ix = 0; ix < bi.nx; ++ix) {
+      for (int iy = 0; iy < bi.ny; ++iy) {
+        for (int ieta = 0; ieta < neta_range; ++ieta) {
+          auto cell = bi.GetFluidCell(k, ix, iy, ieta);
+          max_ed = std::max(max_ed, (double)cell.energy_density);
+          max_T = std::max(max_T, (double)cell.temperature);
+        }
+      }
+    }
+    f << k << "," << bi.TauCoord(k) << "," << max_ed << "," << max_T << "\n";
+  }
+  f.close();
+  JSINFO << "Wrote MUSIC peak-temperature diagnostics to " << out_path;
+  ++music_diag_event_counter;
+}
+}  // namespace
 
 using namespace Jetscape;
 
@@ -541,6 +578,7 @@ void MpiMusic::EvolveHydro() {
       PassHydroEvolutionHistoryToFramework();
       JSINFO << "Number of fluid cells received by JETSCAPE: "
              << bulk_info.data.size();
+      WriteMusicPeakTemperatureDiagnostics(bulk_info);
     }
   } else if (flag_ensure_MusicWrapper_output) {
       PassHydroEvolutionHistoryToFramework();
