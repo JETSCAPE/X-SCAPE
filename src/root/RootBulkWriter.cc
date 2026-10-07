@@ -343,6 +343,18 @@ void RootBulkWriter::Exec() {
     }
   } // end fixed arrays
   t->Fill();
+  // SetAutoFlush(1) alone isn't forcing a basket write between events for this
+  // large variable-sized vector<float> branch -- without an explicit flush,
+  // all events accumulate in one in-memory basket until the destructor's
+  // final f->Write(), which then fails once the combined size crosses ROOT's
+  // ~1GB hard per-basket limit (TBufferFile::WriteByteCount "bytecount too
+  // large"). Force the just-filled event's data to disk immediately instead.
+  // FlushBaskets() alone only pushes TTree's basket buffers into the TFile's
+  // own internal buffer -- it does not by itself make the TFile write those
+  // bytes out to the underlying OS file, so follow it with an explicit
+  // TFile::Flush() to actually sync to disk.
+  t->FlushBaskets();
+  f->Flush();
 }
 
 RootBulkWriter::~RootBulkWriter() {
