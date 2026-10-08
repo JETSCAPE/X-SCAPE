@@ -303,6 +303,7 @@ void RootBulkWriter::Exec() {
             v_data.push_back((float)(mCell.energy_density));
             /* if (eta_In==0) FIXME_energy_sum_eta0 += mCell.energy_density; */
             /* FIXME_energy_sum += mCell.energy_density; */
+            v_data.push_back((float)(mCell.temperature));
             v_data.push_back((float)(mCell.vx));
             v_data.push_back((float)(mCell.vy));
             v_data.push_back((float)(mCell.vz));//(mCell.vz));
@@ -328,6 +329,7 @@ void RootBulkWriter::Exec() {
             double eta_In = eta_min + ieta * deta;
             auto mCell = bInfo.get(tau_In, x_In, y_In, eta_In);
             data[index++] = (float)(mCell.energy_density);
+            data[index++] = (float)(mCell.temperature);
             data[index++] = (float)(mCell.vx);
             data[index++] = (float)(mCell.vy);
             data[index++] = (float)(mCell.vz);

@@ -76,7 +76,7 @@ private:
 
   float dtau_MUSIC {0};
 
-  const int nFeatures {4}; // rho, vx, vy, vz
+  const int nFeatures {5}; // rho, T, vx, vy, vz
 
   static RegisterJetScapeModule<RootBulkWriter> reg;
 };
