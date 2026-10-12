@@ -64,6 +64,51 @@ void WriteMusicPeakTemperatureDiagnostics(const Jetscape::EvolutionHistory &bi) 
   JSINFO << "Wrote MUSIC peak-temperature diagnostics to " << out_path;
   ++music_diag_event_counter;
 }
+
+// Same CSV format/columns as js-contrib FnoHydro's WriteEtaProfileDiagnostics
+// (k,tau_fm,eta_index,eta_value,sum_energy_density_GeV_fm3,
+// max_energy_density_GeV_fm3,mean_vz), so the same plotting script
+// (contribs/FnoHydro/example/plot_eta_evolution.py) works unchanged against
+// either -- used to compare FNO's bulk evolution against real MUSIC's for
+// the particlization investigation. boost_invariant (2D+1) runs skip this
+// (eta isn't meaningful there).
+int music_eta_diag_event_counter = 0;
+
+void WriteMusicEtaProfileDiagnostic(const Jetscape::EvolutionHistory &bi) {
+  if (bi.boost_invariant || bi.neta <= 1) return;
+
+  std::string out_path = "music_eta_profile_event"
+      + std::to_string(music_eta_diag_event_counter) + ".csv";
+
+  std::vector<int> steps_to_dump;
+  int stride = std::max(1, bi.ntau / 12);
+  for (int k = 0; k < bi.ntau; k += stride) steps_to_dump.push_back(k);
+  if (steps_to_dump.empty() || steps_to_dump.back() != bi.ntau - 1)
+    steps_to_dump.push_back(bi.ntau - 1);
+
+  std::ofstream f(out_path);
+  f << "k,tau_fm,eta_index,eta_value,sum_energy_density_GeV_fm3,"
+    << "max_energy_density_GeV_fm3,mean_vz\n";
+  for (int k : steps_to_dump) {
+    for (int ieta = 0; ieta < bi.neta; ++ieta) {
+      double sum_ed = 0.0, max_ed = 0.0, sum_vz = 0.0;
+      for (int ix = 0; ix < bi.nx; ++ix) {
+        for (int iy = 0; iy < bi.ny; ++iy) {
+          auto cell = bi.GetFluidCell(k, ix, iy, ieta);
+          sum_ed += cell.energy_density;
+          max_ed = std::max(max_ed, (double)cell.energy_density);
+          sum_vz += cell.vz;
+        }
+      }
+      double mean_vz = sum_vz / (bi.nx * bi.ny);
+      f << k << "," << bi.TauCoord(k) << "," << ieta << "," << bi.EtaCoord(ieta)
+        << "," << sum_ed << "," << max_ed << "," << mean_vz << "\n";
+    }
+  }
+  f.close();
+  JSINFO << "Wrote MUSIC eta-profile diagnostic to " << out_path;
+  ++music_eta_diag_event_counter;
+}
 }  // namespace
 
 using namespace Jetscape;
@@ -591,6 +636,7 @@ void MpiMusic::EvolveHydro() {
       JSINFO << "Number of fluid cells received by JETSCAPE: "
              << bulk_info.data.size();
       WriteMusicPeakTemperatureDiagnostics(bulk_info);
+      WriteMusicEtaProfileDiagnostic(bulk_info);
     }
   } else if (flag_ensure_MusicWrapper_output) {
       PassHydroEvolutionHistoryToFramework();
