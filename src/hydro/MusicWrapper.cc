@@ -16,6 +16,7 @@
 
 #include <stdio.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <MakeUniqueHelper.h>
 
 #include <string>
@@ -41,8 +42,15 @@ namespace {
 // control returns to the caller.
 int music_diag_event_counter = 0;
 
+// Prefixed with this process's PID so two standardHydroLiveTest3D runs
+// launched concurrently (same cwd, e.g. two centralities in the same
+// ensemble sweep) don't silently clobber each other's per-event diagnostic
+// CSVs -- every filename below used to be the same across processes
+// (mirrors the identical fix in js-contrib FnoHydro.cc).
+const std::string music_diag_run_prefix = "pid" + std::to_string(getpid()) + "_";
+
 void WriteMusicPeakTemperatureDiagnostics(const Jetscape::EvolutionHistory &bi) {
-  std::string out_path =
+  std::string out_path = music_diag_run_prefix +
       "music_peak_temperature_event" + std::to_string(music_diag_event_counter) + ".csv";
   std::ofstream f(out_path);
   f << "k,tau_fm,max_energy_density_GeV_fm3,max_temperature_GeV\n";
@@ -77,7 +85,7 @@ int music_eta_diag_event_counter = 0;
 void WriteMusicEtaProfileDiagnostic(const Jetscape::EvolutionHistory &bi) {
   if (bi.boost_invariant || bi.neta <= 1) return;
 
-  std::string out_path = "music_eta_profile_event"
+  std::string out_path = music_diag_run_prefix + "music_eta_profile_event"
       + std::to_string(music_eta_diag_event_counter) + ".csv";
 
   std::vector<int> steps_to_dump;
