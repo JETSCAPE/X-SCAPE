@@ -20,6 +20,7 @@
 #include <MakeUniqueHelper.h>
 
 #include <string>
+#include <utility>
 #include <sstream>
 #include <vector>
 #include <memory>
@@ -53,11 +54,40 @@ const std::string music_diag_run_prefix = "pid" + std::to_string(getpid()) + "_"
 void WriteMusicPeakTemperatureDiagnostics(const Jetscape::EvolutionHistory &bi) {
   std::string out_path = music_diag_run_prefix +
       "music_peak_temperature_event" + std::to_string(music_diag_event_counter) + ".csv";
-  std::ofstream f(out_path);
-  f << "k,tau_fm,max_energy_density_GeV_fm3,max_temperature_GeV\n";
   int neta_range = bi.boost_invariant ? 1 : bi.neta;
+
+  // A handful of eta slices (not just mid-rapidity), for
+  // areal_energy_density_etaX_GeV_per_fm below -- same fine-grained (every
+  // tau step) cross-check as js-contrib FnoHydro's companion column, to pin
+  // down whether a FNO-vs-MUSIC total-energy deficit is already present at
+  // tau0, develops over the evolution, and/or is worse at large |eta|; the
+  // sparse WriteMusicEtaProfileDiagnostic (~12 checkpoints/event) is too
+  // coarse to reliably catch the true initial condition. Same eta targets
+  // and column-label convention as FnoHydro.cc's companion diagnostic, for
+  // direct comparison.
+  static const std::vector<std::pair<std::string, double>> eta_targets_def = {
+      {"eta0p0", 0.0}, {"eta1p0", 1.0}, {"eta1p5", 1.5}, {"eta1p875", 1.875}};
+  std::vector<std::pair<std::string, int>> eta_targets;  // (column label, ieta)
+  if (!bi.boost_invariant) {
+    for (auto &t : eta_targets_def) {
+      int ieta_best = 0;
+      double best = std::fabs(bi.EtaCoord(0) - t.second);
+      for (int ieta = 1; ieta < bi.neta; ++ieta) {
+        double d = std::fabs(bi.EtaCoord(ieta) - t.second);
+        if (d < best) { best = d; ieta_best = ieta; }
+      }
+      eta_targets.emplace_back(t.first, ieta_best);
+    }
+  }
+
+  std::ofstream f(out_path);
+  f << "k,tau_fm,max_energy_density_GeV_fm3,max_temperature_GeV";
+  for (auto &et : eta_targets) f << ",areal_energy_density_" << et.first << "_GeV_per_fm";
+  f << "\n";
+
   for (int k = 0; k < bi.ntau; ++k) {
     double max_ed = 0.0, max_T = 0.0;
+    std::vector<double> areal_ed(eta_targets.size(), 0.0);
     for (int ix = 0; ix < bi.nx; ++ix) {
       for (int iy = 0; iy < bi.ny; ++iy) {
         for (int ieta = 0; ieta < neta_range; ++ieta) {
@@ -65,9 +95,15 @@ void WriteMusicPeakTemperatureDiagnostics(const Jetscape::EvolutionHistory &bi) 
           max_ed = std::max(max_ed, (double)cell.energy_density);
           max_T = std::max(max_T, (double)cell.temperature);
         }
+        for (size_t i = 0; i < eta_targets.size(); ++i) {
+          auto cell_eta = bi.GetFluidCell(k, ix, iy, eta_targets[i].second);
+          areal_ed[i] += cell_eta.energy_density;
+        }
       }
     }
-    f << k << "," << bi.TauCoord(k) << "," << max_ed << "," << max_T << "\n";
+    f << k << "," << bi.TauCoord(k) << "," << max_ed << "," << max_T;
+    for (double a : areal_ed) f << "," << (a * bi.dx * bi.dy);
+    f << "\n";
   }
   f.close();
   JSINFO << "Wrote MUSIC peak-temperature diagnostics to " << out_path;
