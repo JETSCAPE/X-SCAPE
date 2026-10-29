@@ -76,11 +76,22 @@ void WriteMusicPeakTemperatureDiagnostics(const Jetscape::EvolutionHistory &bi) 
 
 // Same CSV format/columns as js-contrib FnoHydro's WriteEtaProfileDiagnostics
 // (k,tau_fm,eta_index,eta_value,sum_energy_density_GeV_fm3,
-// max_energy_density_GeV_fm3,mean_vz), so the same plotting script
-// (contribs/FnoHydro/example/plot_eta_evolution.py) works unchanged against
-// either -- used to compare FNO's bulk evolution against real MUSIC's for
-// the particlization investigation. boost_invariant (2D+1) runs skip this
-// (eta isn't meaningful there).
+// areal_energy_density_GeV_per_fm,max_energy_density_GeV_fm3,mean_vz), so
+// the same plotting script (contribs/FnoHydro/example/plot_eta_evolution.py)
+// works unchanged against either -- used to compare FNO's bulk evolution
+// against real MUSIC's for the particlization investigation. boost_invariant
+// (2D+1) runs skip this (eta isn't meaningful there).
+//
+// sum_energy_density_GeV_fm3 is a raw cell-value sum, NOT multiplied by
+// cell area -- not directly comparable to FNO's same-named column unless
+// both grids use the same dx*dy. MUSIC's live grid here uses dx=dy=0.3 fm
+// (from this run's own "Grid info" log line) vs FNO's dx_fno=0.3125 fm --
+// close, but different enough that comparing the raw sums directly inflated
+// MUSIC's apparent total by a resolution-driven factor having nothing to do
+// with physics (see "Volume-integrated energy density vs eta" in
+// PARTICLIZATION_INVESTIGATION.md). areal_energy_density_GeV_per_fm (=
+// sum_ed * bi.dx * bi.dy) is the one that's actually comparable across
+// different-resolution grids.
 int music_eta_diag_event_counter = 0;
 
 void WriteMusicEtaProfileDiagnostic(const Jetscape::EvolutionHistory &bi) {
@@ -97,7 +108,7 @@ void WriteMusicEtaProfileDiagnostic(const Jetscape::EvolutionHistory &bi) {
 
   std::ofstream f(out_path);
   f << "k,tau_fm,eta_index,eta_value,sum_energy_density_GeV_fm3,"
-    << "max_energy_density_GeV_fm3,mean_vz\n";
+    << "areal_energy_density_GeV_per_fm,max_energy_density_GeV_fm3,mean_vz\n";
   for (int k : steps_to_dump) {
     for (int ieta = 0; ieta < bi.neta; ++ieta) {
       double sum_ed = 0.0, max_ed = 0.0, sum_vz = 0.0;
@@ -111,7 +122,8 @@ void WriteMusicEtaProfileDiagnostic(const Jetscape::EvolutionHistory &bi) {
       }
       double mean_vz = sum_vz / (bi.nx * bi.ny);
       f << k << "," << bi.TauCoord(k) << "," << ieta << "," << bi.EtaCoord(ieta)
-        << "," << sum_ed << "," << max_ed << "," << mean_vz << "\n";
+        << "," << sum_ed << "," << sum_ed * bi.dx * bi.dy << ","
+        << max_ed << "," << mean_vz << "\n";
     }
   }
   f.close();
