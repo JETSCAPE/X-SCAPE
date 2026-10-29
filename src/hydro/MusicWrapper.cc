@@ -26,6 +26,7 @@
 #include <regex>
 #include <fstream>
 #include <algorithm>
+#include <cmath>
 
 #include "JetScapeLogger.h"
 #include "MusicWrapper.h"
@@ -116,6 +117,53 @@ void WriteMusicEtaProfileDiagnostic(const Jetscape::EvolutionHistory &bi) {
   f.close();
   JSINFO << "Wrote MUSIC eta-profile diagnostic to " << out_path;
   ++music_eta_diag_event_counter;
+}
+
+// Same CSV format/columns as js-contrib FnoHydro's
+// WriteMidRapidityVelocityDiagnostics -- energy-density-weighted mean vx,
+// mean vy, and RMS transverse flow magnitude sqrt(vx^2+vy^2), restricted to
+// the mid-rapidity window |eta|<0.5 (same numerical cut used throughout
+// this investigation's hadron-level mid-rapidity comparisons) and averaged
+// over x,y, every tau step. boost_invariant (2D+1) runs skip this.
+int music_vel_diag_event_counter = 0;
+
+void WriteMusicMidRapidityVelocityDiagnostic(const Jetscape::EvolutionHistory &bi) {
+  if (bi.boost_invariant || bi.neta <= 1) return;
+
+  std::string out_path = music_diag_run_prefix + "music_mid_rapidity_velocity_event"
+      + std::to_string(music_vel_diag_event_counter) + ".csv";
+
+  std::ofstream f(out_path);
+  f << "k,tau_fm,mean_vx,mean_vy,rms_vT,mean_energy_density_GeV_fm3\n";
+  for (int k = 0; k < bi.ntau; ++k) {
+    double sum_w = 0.0, sum_w_vx = 0.0, sum_w_vy = 0.0, sum_w_vT2 = 0.0, sum_ed = 0.0;
+    int n_cells = 0;
+    for (int ieta = 0; ieta < bi.neta; ++ieta) {
+      if (std::fabs(bi.EtaCoord(ieta)) > 0.5) continue;
+      for (int ix = 0; ix < bi.nx; ++ix) {
+        for (int iy = 0; iy < bi.ny; ++iy) {
+          auto cell = bi.GetFluidCell(k, ix, iy, ieta);
+          double w = cell.energy_density;
+          sum_w += w;
+          sum_w_vx += w * cell.vx;
+          sum_w_vy += w * cell.vy;
+          sum_w_vT2 += w * (cell.vx * cell.vx + cell.vy * cell.vy);
+          sum_ed += cell.energy_density;
+          ++n_cells;
+        }
+      }
+    }
+    sum_w += 1e-12;
+    double mean_vx = sum_w_vx / sum_w;
+    double mean_vy = sum_w_vy / sum_w;
+    double rms_vT = std::sqrt(sum_w_vT2 / sum_w);
+    double mean_ed = n_cells > 0 ? sum_ed / n_cells : 0.0;
+    f << k << "," << bi.TauCoord(k) << "," << mean_vx << "," << mean_vy << ","
+      << rms_vT << "," << mean_ed << "\n";
+  }
+  f.close();
+  JSINFO << "Wrote MUSIC mid-rapidity velocity diagnostic to " << out_path;
+  ++music_vel_diag_event_counter;
 }
 }  // namespace
 
@@ -645,6 +693,7 @@ void MpiMusic::EvolveHydro() {
              << bulk_info.data.size();
       WriteMusicPeakTemperatureDiagnostics(bulk_info);
       WriteMusicEtaProfileDiagnostic(bulk_info);
+      WriteMusicMidRapidityVelocityDiagnostic(bulk_info);
     }
   } else if (flag_ensure_MusicWrapper_output) {
       PassHydroEvolutionHistoryToFramework();
