@@ -83,11 +83,13 @@ void WriteMusicPeakTemperatureDiagnostics(const Jetscape::EvolutionHistory &bi) 
   std::ofstream f(out_path);
   f << "k,tau_fm,max_energy_density_GeV_fm3,max_temperature_GeV";
   for (auto &et : eta_targets) f << ",areal_energy_density_" << et.first << "_GeV_per_fm";
+  for (auto &et : eta_targets) f << ",mean_vz_" << et.first;
   f << "\n";
 
   for (int k = 0; k < bi.ntau; ++k) {
     double max_ed = 0.0, max_T = 0.0;
     std::vector<double> areal_ed(eta_targets.size(), 0.0);
+    std::vector<double> sum_vz(eta_targets.size(), 0.0);
     for (int ix = 0; ix < bi.nx; ++ix) {
       for (int iy = 0; iy < bi.ny; ++iy) {
         for (int ieta = 0; ieta < neta_range; ++ieta) {
@@ -98,11 +100,13 @@ void WriteMusicPeakTemperatureDiagnostics(const Jetscape::EvolutionHistory &bi) 
         for (size_t i = 0; i < eta_targets.size(); ++i) {
           auto cell_eta = bi.GetFluidCell(k, ix, iy, eta_targets[i].second);
           areal_ed[i] += cell_eta.energy_density;
+          sum_vz[i] += cell_eta.vz;
         }
       }
     }
     f << k << "," << bi.TauCoord(k) << "," << max_ed << "," << max_T;
     for (double a : areal_ed) f << "," << (a * bi.dx * bi.dy);
+    for (double s : sum_vz) f << "," << (s / (bi.nx * bi.ny));
     f << "\n";
   }
   f.close();
