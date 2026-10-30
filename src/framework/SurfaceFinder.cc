@@ -173,18 +173,33 @@ void SurfaceFinder::Find_full_hypersurface_3D() {
   auto grid_tau0 = bulk_info.Tau0();
   auto grid_tauf = bulk_info.TauMax();
   auto grid_x0 = bulk_info.XMin();
+  auto grid_xf = bulk_info.XMax();
   auto grid_y0 = bulk_info.YMin();
+  auto grid_yf = bulk_info.YMax();
 
-  Jetscape::real grid_dt = 0.1;
-  Jetscape::real grid_dx = 0.2;
-  Jetscape::real grid_dy = 0.2;
+  // Search grid spacing must match the simulation's own native grid, not an
+  // arbitrary fixed value -- a hardcoded 0.1/0.2/0.2 here (now fixed) used to
+  // run the Cornelius search on a grid structurally out of phase with
+  // hydro modules whose native spacing differs (e.g. FnoHydro's
+  // dx=0.3125/deta=0.125), aliasing the smooth input field into a spurious
+  // checkerboard pattern in the resulting hypersurface. See
+  // js-contrib/contribs/FnoHydro/PARTICLIZATION_INVESTIGATION.md, "The
+  // freeze-out surface's geometry itself" / "Root cause of the checkerboard
+  // pattern" for the full writeup.
+  Jetscape::real grid_dt = bulk_info.dtau;
+  Jetscape::real grid_dx = bulk_info.dx;
+  Jetscape::real grid_dy = bulk_info.dy;
 
   const int dim = 3;
   std::array<double, 4> lattice_spacing{{grid_dt, grid_dx, grid_dy, 1.0}};
 
+  // See the matching comment in Find_full_hypersurface_4D(): span exactly
+  // [Min(), Max()], not the symmetric-domain assumption abs(2*min)/spacing,
+  // which overshoots Max() by half a search cube and spuriously surfaces
+  // the last x/y slice against an out-of-range all-zero cell.
   const int ntime = static_cast<int>((grid_tauf - grid_tau0) / grid_dt);
-  const int nx = static_cast<int>(std::abs(2. * grid_x0) / grid_dx);
-  const int ny = static_cast<int>(std::abs(2. * grid_y0) / grid_dy);
+  const int nx = static_cast<int>((grid_xf - grid_x0) / grid_dx);
+  const int ny = static_cast<int>((grid_yf - grid_y0) / grid_dy);
 
   int surface_cell_list_sz = ntime * nx * ny;
   std::vector<std::vector<SurfaceCellInfo>> surface_cell_list_local;
@@ -364,21 +379,36 @@ void SurfaceFinder::Find_full_hypersurface_4D() {
   auto grid_tau0 = bulk_info.Tau0();
   auto grid_tauf = bulk_info.TauMax();
   auto grid_x0 = bulk_info.XMin();
+  auto grid_xf = bulk_info.XMax();
   auto grid_y0 = bulk_info.YMin();
+  auto grid_yf = bulk_info.YMax();
   auto grid_eta0 = bulk_info.EtaMin();
+  auto grid_etaf = bulk_info.EtaMax();
 
-  Jetscape::real grid_dt = 0.1;
-  Jetscape::real grid_dx = 0.2;
-  Jetscape::real grid_dy = 0.2;
-  Jetscape::real grid_deta = 0.2;
+  // See the matching comment in Find_full_hypersurface_3D(): this must track
+  // the simulation's own native grid spacing, not a fixed default.
+  Jetscape::real grid_dt = bulk_info.dtau;
+  Jetscape::real grid_dx = bulk_info.dx;
+  Jetscape::real grid_dy = bulk_info.dy;
+  Jetscape::real grid_deta = bulk_info.deta;
 
   const int dim = 4;
   std::array<double, 4> lattice_spacing{{grid_dt, grid_dx, grid_dy, grid_deta}};
 
+  // Span the search exactly across [Min(), Max()] in each dimension.
+  // XMax()/YMax()/EtaMax() = Min() + (n-1)*spacing -- the coordinate of the
+  // last native grid point, not a mirror of Min() about 0. The old
+  // abs(2*min)/spacing formula assumed a symmetric domain and so overshot
+  // Max() by half a search cube at the top edge; the resulting cube's outer
+  // corner then queried a point beyond the valid data range,
+  // bulk_info.get() returned an all-zero cell there, and Cornelius read
+  // that as a spurious freeze-out crossing spanning the entire last eta
+  // slice. See PARTICLIZATION_INVESTIGATION.md, "Root cause of the
+  // checkerboard pattern".
   const int ntime = static_cast<int>((grid_tauf - grid_tau0) / grid_dt);
-  const int nx = static_cast<int>(std::abs(2. * grid_x0) / grid_dx);
-  const int ny = static_cast<int>(std::abs(2. * grid_y0) / grid_dy);
-  const int neta = static_cast<int>(std::abs(2. * grid_eta0) / grid_deta);
+  const int nx = static_cast<int>((grid_xf - grid_x0) / grid_dx);
+  const int ny = static_cast<int>((grid_yf - grid_y0) / grid_dy);
+  const int neta = static_cast<int>((grid_etaf - grid_eta0) / grid_deta);
 
   int surface_cell_list_sz = ntime * nx * ny * neta;
   std::vector<std::vector<SurfaceCellInfo>> surface_cell_list_local;
