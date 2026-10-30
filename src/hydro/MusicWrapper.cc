@@ -223,6 +223,82 @@ void WriteMusicMidRapidityVelocityDiagnostic(const Jetscape::EvolutionHistory &b
   JSINFO << "Wrote MUSIC mid-rapidity velocity diagnostic to " << out_path;
   ++music_vel_diag_event_counter;
 }
+
+// Same CSV format/columns as js-contrib FnoHydro's inline surface
+// eta-profile/x-y-profile diagnostic in FnoHydro::EvolveHydro() -- cell
+// count, all four raw |d3sigma_mu[i]| components, the proper rest-frame
+// volume element dsigma_mu*u^mu, the mean flow 4-velocity umu[3] (eta
+// component), and the mean freeze-out tau, per eta bin, plus marginal x/y
+// surface-cell counts for the transverse-containment check. Lets the
+// hypersurface itself (not just the bulk fields that feed it) be compared
+// directly between the two arms -- same SurfaceCellInfo type and same
+// JETSCAPE-framework surface-finder output on both sides, binned onto
+// MUSIC's own native grid here (vs. FNO's fixed 64x64x32 grid on its side).
+void WriteMusicSurfaceDiagnostics(const std::vector<Jetscape::SurfaceCellInfo> &surface,
+                                   const Jetscape::EvolutionHistory &bi,
+                                   int event_index) {
+  if (bi.boost_invariant || bi.neta <= 1) return;
+
+  std::vector<long long> count_per_bin(bi.neta, 0);
+  std::vector<double> dsigma_abs_per_bin[4];
+  for (int c = 0; c < 4; ++c) dsigma_abs_per_bin[c].assign(bi.neta, 0.0);
+  std::vector<double> dsigma_dot_u_per_bin(bi.neta, 0.0);
+  std::vector<double> umu3_per_bin(bi.neta, 0.0);
+  std::vector<double> tau_per_bin(bi.neta, 0.0);
+  std::vector<long long> count_per_xbin(bi.nx, 0);
+  std::vector<long long> count_per_ybin(bi.ny, 0);
+  int out_of_range = 0;
+  for (const auto &cell : surface) {
+    int bin = static_cast<int>(std::round((cell.eta - bi.eta_min) / bi.deta));
+    int xbin = static_cast<int>(std::round((cell.x - bi.x_min) / bi.dx));
+    int ybin = static_cast<int>(std::round((cell.y - bi.y_min) / bi.dy));
+    if (xbin >= 0 && xbin < bi.nx) ++count_per_xbin[xbin];
+    if (ybin >= 0 && ybin < bi.ny) ++count_per_ybin[ybin];
+    if (bin < 0 || bin >= bi.neta) { ++out_of_range; continue; }
+    ++count_per_bin[bin];
+    double dot_u = 0.0;
+    for (int c = 0; c < 4; ++c) {
+      dsigma_abs_per_bin[c][bin] += std::fabs(cell.d3sigma_mu[c]);
+      dot_u += cell.d3sigma_mu[c] * cell.umu[c];
+    }
+    dsigma_dot_u_per_bin[bin] += dot_u;
+    umu3_per_bin[bin] += cell.umu[3];
+    tau_per_bin[bin] += cell.tau;
+  }
+
+  std::string out_path = music_diag_run_prefix +
+      "music_surface_eta_profile_event" + std::to_string(event_index) + ".csv";
+  std::ofstream f(out_path);
+  f << "eta_bin,eta_value,n_surface_cells,sum_abs_dsigma0,sum_abs_dsigma1,"
+    << "sum_abs_dsigma2,sum_abs_dsigma3,sum_dsigma_dot_u,mean_umu3,mean_tau\n";
+  for (int b = 0; b < bi.neta; ++b) {
+    double mean_umu3 = count_per_bin[b] > 0 ? umu3_per_bin[b] / count_per_bin[b] : 0.0;
+    double mean_tau = count_per_bin[b] > 0 ? tau_per_bin[b] / count_per_bin[b] : 0.0;
+    f << b << "," << (bi.eta_min + b * bi.deta) << "," << count_per_bin[b] << ","
+      << dsigma_abs_per_bin[0][b] << "," << dsigma_abs_per_bin[1][b] << ","
+      << dsigma_abs_per_bin[2][b] << "," << dsigma_abs_per_bin[3][b] << ","
+      << dsigma_dot_u_per_bin[b] << "," << mean_umu3 << "," << mean_tau << "\n";
+  }
+  f.close();
+  JSINFO << "Wrote MUSIC surface eta-profile diagnostic (" << out_of_range
+         << " surface cells outside the MUSIC eta grid range).";
+
+  std::string out_path_xy = music_diag_run_prefix +
+      "music_surface_xy_profile_event" + std::to_string(event_index) + ".csv";
+  std::ofstream fxy(out_path_xy);
+  fxy << "x_bin,x_value,n_cells_x,y_bin,y_value,n_cells_y\n";
+  int n_rows = std::max(bi.nx, bi.ny);
+  for (int b = 0; b < n_rows; ++b) {
+    double x_val = bi.x_min + b * bi.dx;
+    double y_val = bi.y_min + b * bi.dy;
+    long long nx_count = (b < bi.nx) ? count_per_xbin[b] : 0;
+    long long ny_count = (b < bi.ny) ? count_per_ybin[b] : 0;
+    fxy << b << "," << x_val << "," << nx_count << "," << b << "," << y_val
+        << "," << ny_count << "\n";
+  }
+  fxy.close();
+  JSINFO << "Wrote MUSIC surface x/y transverse-containment diagnostic.";
+}
 }  // namespace
 
 using namespace Jetscape;
@@ -781,6 +857,11 @@ void MpiMusic::EvolveHydro() {
     PassHydroSurfaceToFramework();
   } else {
     collect_freeze_out_surface();
+  }
+
+  if (!skip_surface_ && flag_output_evo_to_memory == 1) {
+    WriteMusicSurfaceDiagnostics(surfaceCellVector_, bulk_info,
+                                  music_diag_event_counter - 1);
   }
 
   if (hydro_status == FINISHED && doCooperFrye == 1) {
