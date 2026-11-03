@@ -192,6 +192,14 @@ class MpiMusic : public FluidDynamics {
   Jetscape::real freezeout_temperature;  //!< [GeV]
   int doCooperFrye;                      //!< flag to run Cooper-Frye freeze-out
                                          //!< for soft particles
+  bool use_framework_surface_finder_;    //!< use the generic inherited
+                                         //!< FluidDynamics::FindAConstantTemperatureSurface()
+                                         //!< (the same one FnoHydro uses) instead of
+                                         //!< MUSIC's own native surface construction
+                                         //!< (PassHydroSurfaceToFramework/
+                                         //!< collect_freeze_out_surface). Off by
+                                         //!< default -- opt-in via
+                                         //!< <Hydro><MUSIC><use_framework_surface_finder>.
 
   int flag_preEq_output_evo_to_memory;
   int flag_output_evo_to_file;

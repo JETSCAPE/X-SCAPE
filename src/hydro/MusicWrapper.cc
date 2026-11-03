@@ -331,6 +331,8 @@ void MpiMusic::InitializeHydro(Parameter parameter_list) {
   string input_file = GetXMLElementText({"Hydro", "MUSIC", "MUSIC_input_file"});
   doCooperFrye =
       GetXMLElementInt({"Hydro", "MUSIC", "Perform_CooperFrye_Freezeout"});
+  use_framework_surface_finder_ = GetXMLElementInt(
+      {"Hydro", "MUSIC", "use_framework_surface_finder"}, false);
 
   music_hydro_ptr = std::unique_ptr<MUSIC>(new MUSIC(input_file));
 
@@ -854,7 +856,19 @@ void MpiMusic::EvolveHydro() {
     }
   } else if (flag_surface_in_memory == 1) {
     clearSurfaceCellVector();
-    PassHydroSurfaceToFramework();
+    if (use_framework_surface_finder_) {
+      // Same generic surface finder FnoHydro uses (SurfaceFinder on
+      // bulk_info, already populated above by
+      // PassHydroEvolutionHistoryToFramework()), instead of MUSIC's own
+      // native Cornelius-based surface construction -- lets the two be
+      // compared directly on identical MUSIC bulk data. See
+      // PARTICLIZATION_INVESTIGATION.md's "MUSIC with the framework
+      // surface finder" section.
+      FindAConstantTemperatureSurface(freezeout_temperature,
+                                      surfaceCellVector_);
+    } else {
+      PassHydroSurfaceToFramework();
+    }
   } else {
     collect_freeze_out_surface();
   }
