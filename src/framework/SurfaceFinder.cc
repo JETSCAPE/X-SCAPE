@@ -20,6 +20,8 @@
 #include <Cornelius/Cornelius.h>
 using JetscapeCornelius::Cornelius;
 #include <cmath>
+#include <cstdlib>
+#include <iomanip>
 
 #include "FluidEvolutionHistory.h"
 #include "JetScapeLogger.h"
@@ -463,6 +465,39 @@ void SurfaceFinder::Find_full_hypersurface_4D() {
 
                 auto fluid_cell =
                     bulk_info.get(tau_center, x_center, y_center, eta_center);
+
+                // Temporary diagnostic (gated by env var, not an XML flag,
+                // so no jetscape_main.xml registration needed) for
+                // investigating PARTICLIZATION_INVESTIGATION.md's "ed is
+                // out of range" anomaly: dump the 16 raw corner
+                // temperatures, how many disconnected surface elements
+                // Cornelius found in this same cube, and the resulting
+                // re-interpolated fluid cell for any anomalously
+                // high-energy-density result. See that doc's "Does the
+                // 'ed is out of range' anomaly correlate with multi-sheeted
+                // Cornelius topology?" section.
+                if (std::getenv("SURFACE_FINDER_ANOMALY_DIAG") != nullptr &&
+                    fluid_cell.energy_density > 1.0) {
+#pragma omp critical
+                  {
+                    std::ofstream diag("surface_finder_anomaly_diag.csv",
+                                       std::ios::app);
+                    diag << std::setprecision(8);
+                    diag << tau_local << "," << x_local << "," << y_local
+                         << "," << eta_local << ",";
+                    diag << cornelius_ptr->get_number_elements() << ",";
+                    diag << isurf << ",";
+                    diag << fluid_cell.energy_density << ","
+                         << fluid_cell.temperature << ",";
+                    for (int ii = 0; ii < 2; ii++)
+                      for (int jj = 0; jj < 2; jj++)
+                        for (int kk = 0; kk < 2; kk++)
+                          for (int ll = 0; ll < 2; ll++)
+                            diag << cube[ii][jj][kk][ll] << ",";
+                    diag << "\n";
+                  }
+                }
+
                 auto surface_cell = PrepareASurfaceCell(
                     tau_center, x_center, y_center, eta_center, da_tau, da_x,
                     da_y, da_eta, fluid_cell);
