@@ -333,6 +333,7 @@ void MpiMusic::InitializeHydro(Parameter parameter_list) {
       GetXMLElementInt({"Hydro", "MUSIC", "Perform_CooperFrye_Freezeout"});
   use_framework_surface_finder_ = GetXMLElementInt(
       {"Hydro", "MUSIC", "use_framework_surface_finder"}, false);
+  framework_surface_finder_tau_start_ = -1.;
 
   music_hydro_ptr = std::unique_ptr<MUSIC>(new MUSIC(input_file));
 
@@ -659,6 +660,14 @@ int MpiMusic::InitializeHydroEnergyProfile() {
     } else {
       music_hydro_ptr->generate_hydro_source_terms(ini->GetQCDStringList());
       music_hydro_ptr->initialize_hydro_xscape(nx, ny, nz, dx, dy, dz);
+      if (use_framework_surface_finder_) {
+        framework_surface_finder_tau_start_ =
+            music_hydro_ptr->get_freezeout_tau_start();
+        JSINFO << "Framework surface finder: skipping tau < "
+               << framework_surface_finder_tau_start_
+               << " fm/c (warm-up exclusion, mirrors MUSIC's own "
+                  "iFreezeStart).";
+      }
     }
   } else {
     music_hydro_ptr->generate_hydro_source_terms();
@@ -865,7 +874,8 @@ void MpiMusic::EvolveHydro() {
       // PARTICLIZATION_INVESTIGATION.md's "MUSIC with the framework
       // surface finder" section.
       FindAConstantTemperatureSurface(freezeout_temperature,
-                                      surfaceCellVector_);
+                                      surfaceCellVector_,
+                                      framework_surface_finder_tau_start_);
     } else {
       PassHydroSurfaceToFramework();
     }

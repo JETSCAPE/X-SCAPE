@@ -615,6 +615,18 @@ class FluidDynamics : public JetScapeModuleBase {
    * @param surface_cells A reference to a vector of `SurfaceCellInfo` objects
    * that will be populated with the resulting surface cells. These cells
    * represent the hypersurface computed at the given temperature.
+   * @param tau_start Optional warm-up exclusion: skip scanning any tau below
+   * this value. Default -1 (no skip) preserves existing behavior exactly.
+   * Mirrors MpiMusic's own native surface finder, which never searches
+   * before its internally-computed `iFreezeStart` (the first timestep after
+   * all hydro source terms have finished forming) -- this generic finder has
+   * no equivalent of its own, so very early, still-forming (pre-
+   * thermalization, spatially lumpy) fields can produce surface cells with
+   * physically nonsensical properties if scanned from tau_start=bulk_info's
+   * own Tau0() unconditionally. See
+   * js-contrib/contribs/FnoHydro/PARTICLIZATION_INVESTIGATION.md, "Resolved:
+   * the 'ed is out of range' anomaly is a missing early-time warm-up
+   * exclusion".
    *
    * @return void This function does not return any value. It modifies the
    * `surface_cells` vector with the calculated hypersurface information.
@@ -628,6 +640,19 @@ class FluidDynamics : public JetScapeModuleBase {
    */
   void FindAConstantTemperatureSurface(
       Jetscape::real T_sw, std::vector<SurfaceCellInfo> &surface_cells);
+
+  /**
+   * @brief Overload of FindAConstantTemperatureSurface() taking an explicit
+   * tau_start (see above). Kept as a separate overload, rather than a
+   * default argument on the two-parameter version, because the two-
+   * parameter signature is bound by address in JetScapeSignalManager's
+   * sigslot connection (GetHydroHyperSurface), which requires an exact
+   * pointer-to-member-function match; a default argument would change that
+   * pointer's type and break the connection.
+   */
+  void FindAConstantTemperatureSurface(
+      Jetscape::real T_sw, std::vector<SurfaceCellInfo> &surface_cells,
+      Jetscape::real tau_start);
 
   // all the following functions will call function GetHydroInfo()
   // to get thermaldynamic and dynamical information at a space-time point
