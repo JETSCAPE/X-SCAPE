@@ -18,6 +18,7 @@
 #ifndef EVOLUTIONHISTORY_H
 #define EVOLUTIONHISTORY_H
 
+#include <cmath>
 #include <vector>
 #include <stdexcept>
 #include "FluidCellInfo.h"
@@ -315,7 +316,7 @@ class EvolutionHistory {
    * @return The fluid cell number along the tau-grid.
    */
   inline int GetIdTau(Jetscape::real tau) const {
-    return (static_cast<int>((tau - tau_min) / dtau));
+    return (static_cast<int>(std::floor((tau - tau_min) / dtau + 1e-4)));
   }
 
   /**
@@ -328,7 +329,7 @@ class EvolutionHistory {
    * @return The fluid cell number along the x-axis.
    */
   inline int GetIdX(Jetscape::real x) const {
-    return (static_cast<int>((x - x_min) / dx));
+    return (static_cast<int>(std::floor((x - x_min) / dx + 1e-4)));
   }
 
   /**
@@ -343,7 +344,7 @@ class EvolutionHistory {
    * @return Fluid cell number along the y-grid.
    */
   inline int GetIdY(Jetscape::real y) const {
-    return (static_cast<int>((y - y_min) / dy));
+    return (static_cast<int>(std::floor((y - y_min) / dy + 1e-4)));
   }
 
   /**
@@ -357,7 +358,7 @@ class EvolutionHistory {
    * @return The fluid cell number along the eta grid.
    */
   inline int GetIdEta(Jetscape::real eta) const {
-    return (static_cast<int>((eta - eta_min) / deta));
+    return (static_cast<int>(std::floor((eta - eta_min) / deta + 1e-4)));
   }
 
   /**
