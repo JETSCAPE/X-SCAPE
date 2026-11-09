@@ -171,15 +171,22 @@ void RootBulkWriter::init_tree(const EvolutionHistory& bInfo) {
   if (!eta_min) eta_min = eta_min_MUSIC;
   if (!deta) deta = deta_MUSIC;\
 
-  // assign to member variables
-  nx = 2*int(fabs(x_min)/dx)+1;
-  ny = 2*int(fabs(y_min)/dy)+1;
-  neta = 2*int(fabs(eta_min)/deta)+1;
-
-  //JP: Do not understand the need for the the +1 !??? And also the ntau !???? Follow up!!!
-  //nx = 2*int(fabs(x_min)/dx);
-  //ny = 2*int(fabs(y_min)/dy);
-  //neta = 2*int(fabs(eta_min)/deta);
+  // Symmetric, zero-centered grid convention: nx/ny/neta are deliberately
+  // EVEN, and x_min/y_min/eta_min are shifted by half a step so no grid
+  // point ever lands exactly on 0. The old `2*N+1` convention (see git
+  // history) put one point exactly at 0 and, after the standard
+  // training-time `[:-1]` crop applied downstream, left an asymmetric
+  // domain (one fewer cell on the positive side than the negative side)
+  // for every one of x, y, and eta -- a real, confirmed source of broken
+  // mirror symmetry in FNO training data (see
+  // FNO_VZ_BIAS_INVESTIGATION.md). Compute the half-cell count from the
+  // ORIGINAL (unshifted) nominal half-extent first, then shift.
+  nx = 2*int(fabs(x_min)/dx);
+  ny = 2*int(fabs(y_min)/dy);
+  neta = 2*int(fabs(eta_min)/deta);
+  x_min = x_min + dx/2.0;
+  y_min = y_min + dy/2.0;
+  eta_min = eta_min + deta/2.0;
 
   use_vec = (ntau <= 0);
   if (use_vec) {
