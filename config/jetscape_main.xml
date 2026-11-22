@@ -149,6 +149,7 @@
       <useQuarks>1</useQuarks> <!--Switch to use valence quarks-->
       <Q2>1.0</Q2> <!--Scale when evaluating the PDF-->
       <shadowing_factor>0.6</shadowing_factor> <!--Shadowing factor for producing strings from multiple scatterings-->
+      <hard_pair_string_veto>1</hard_pair_string_veto> <!--1: a hard-collided nucleon counts the hard scattering as a connection and the hard pair makes no string with each other (3dMCGlauber 09e0a7e, default); 0: the behaviour before it-->
       <baryon_junctions>1</baryon_junctions> <!--0: baryon number assumed to be at string end, 1: baryon number transported assuming baryon junctions (at smaller x) see arXiv:nucl-th/9602027-->
       <N_sea_partons>1</N_sea_partons> <!--Number of allowed soft partons-->
       <d_min>0.9</d_min> <!--Minimum distance between two nucleons in fm-->
