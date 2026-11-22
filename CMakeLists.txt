@@ -5,6 +5,14 @@
 cmake_minimum_required(VERSION 3.5 FATAL_ERROR)
 project(JetScape CXX C)
 
+# Standard GNU install paths (bin, lib, include, share, …).
+include(GNUInstallDirs)
+# Helper for configure_package_config_file / write_basic_package_version_file
+include(CMakePackageConfigHelpers)
+# Data directory inside the install prefix: <prefix>/share/xscape
+set(XSCAPE_DATADIR "${CMAKE_INSTALL_DATADIR}/xscape")
+set(XSCAPE_INSTALL_FULL_DATADIR "${CMAKE_INSTALL_FULL_DATADIR}/xscape")
+
 # Fail if cmake is called in the source directory
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
   message("source directory:" ${CMAKE_SOURCE_DIR})
@@ -80,11 +88,29 @@ if(USE_IPGLASMA)
                       ./external_packages/ipglasma/src)
 endif(USE_IPGLASMA)
 
-# MUSIC. Turn on with 'cmake -DUSE_MUSIC=ON'.
+# MUSIC. Turn on with 'cmake -DUSE_MUSIC=ON'. CPU (default):   -DUSE_MUSIC=ON
+# GPU (music4gpu):  add -DUSE_CUDA=ON (NVIDIA) or -DUSE_METAL=ON (Apple Silicon)
+# The GPU flags pick the music4gpu package; only one backend is ever built.
 option(USE_MUSIC "Build tests for MUSIC" OFF)
+option(USE_CUDA "Use music4gpu with CUDA GPU backend" OFF)
+option(USE_METAL "Use music4gpu with Metal GPU backend (macOS/Apple Silicon)"
+       OFF)
+
+# Default to CPU music; any GPU flag switches to the music4gpu package.
+set(MUSIC_BACKEND_DIR external_packages/music)
+if(USE_CUDA OR USE_METAL)
+  set(MUSIC_BACKEND_DIR external_packages/music4gpu)
+endif()
+
 if(USE_MUSIC)
-  message("Includes for MUSIC ...")
-  include_directories(./external_packages/music ./external_packages/music/src)
+  if(USE_METAL AND USE_CUDA)
+    message(FATAL_ERROR "USE_METAL and USE_CUDA are mutually exclusive.")
+  endif()
+  if(USE_METAL AND NOT APPLE)
+    message(FATAL_ERROR "USE_METAL is only supported on macOS (Apple Silicon).")
+  endif()
+  message("Includes for MUSIC (${MUSIC_BACKEND_DIR}) ...")
+  include_directories(./${MUSIC_BACKEND_DIR} ./${MUSIC_BACKEND_DIR}/src)
 endif(USE_MUSIC)
 
 # Soft Particlization. Turn on with 'cmake -DUSE_MUSIC=ON -DUSE_ISS=ON'.
@@ -106,6 +132,19 @@ if(USE_SMASH)
     message(FATAL_ERROR "SMASH is not found. Ensure SMASH_DIR is properly set.")
   endif(${SMASH_FOUND})
 endif(USE_SMASH)
+
+# js-contrib extensions. Turn on with 'cmake -DUSE_JS_CONTRIB=ON'. Individual
+# contribs are gated by their own sub-options (all OFF by default).
+option(USE_JS_CONTRIB "Enable js-contrib extensions" OFF)
+if(USE_JS_CONTRIB)
+  option(USE_JS_FNO_HYDRO
+         "Build FnoHydro contrib (requires libtorch ~2 GB and ROOT)" OFF)
+  option(USE_JS_PYJETSCAPE
+         "Build PyJetscape pybind11 Python bindings (compile from source)" OFF)
+  if(USE_JS_FNO_HYDRO OR USE_JS_PYJETSCAPE)
+    message("Enabling js-contrib extensions ...")
+  endif()
+endif(USE_JS_CONTRIB)
 
 # Compile with OpenMP support
 if(APPLE)
@@ -218,10 +257,10 @@ include_directories(
 # ##############################################################################
 # Installing Header and Library Files   ###
 # ##############################################################################
-# Run with, e.g., cmake -DCMAKE_INSTALL_PREFIX=~/tmp .. default directory is the
-# build directory Note that trento also automatically populates a bin directory
-# and we cannot disable this behavior Also, iSS and mpihydro install binaries in
-# CMAKE_HOME_DIR. Sigh.
+# Run with, e.g., cmake -DCMAKE_INSTALL_PREFIX=~/tmp .. Default directory is the
+# build directory for developer convenience. Note that trento also automatically
+# populates a bin directory and we cannot disable this behavior Also, iSS and
+# mpihydro install binaries in CMAKE_HOME_DIR. Sigh.
 #
 # Install header files default install prefix: build directory
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
@@ -231,6 +270,17 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
             FORCE)
 endif()
 message(STATUS "Now: install prefix is ${CMAKE_INSTALL_PREFIX}")
+
+# RPATH: make the installed runJetscape and shared libs find each other inside
+# the prefix without requiring LD_LIBRARY_PATH / DYLD_LIBRARY_PATH.
+set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
+set(CMAKE_BUILD_WITH_INSTALL_RPATH OFF)
+if(APPLE)
+  set(CMAKE_MACOSX_RPATH ON)
+  set(CMAKE_INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}")
+else()
+  set(CMAKE_INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
+endif()
 
 install(
   # source directory
@@ -249,7 +299,7 @@ install(
     "${CMAKE_SOURCE_DIR}/external_packages/iSS/src/"
     "${CMAKE_SOURCE_DIR}/external_packages/3dMCGlauber/src/"
     "${CMAKE_SOURCE_DIR}/external_packages/hydro_from_external_file/src/"
-    "${CMAKE_SOURCE_DIR}/external_packages/music/src/"
+    "${CMAKE_SOURCE_DIR}/${MUSIC_BACKEND_DIR}/src/"
     "${CMAKE_SOURCE_DIR}/external_packages/trento/src/"
     "${CMAKE_SOURCE_DIR}/external_packages/clvisc_wrapper/"
     "${CMAKE_SOURCE_DIR}/external_packages/smash/smash_code/src/"
@@ -312,13 +362,20 @@ install(
             "${PROJECT_BINARY_DIR}/external_packages/ipglasma/src/"
             "${PROJECT_BINARY_DIR}/external_packages/iSS/src/"
             "${PROJECT_BINARY_DIR}/external_packages/3dMCGlauber/src/"
-            "${PROJECT_BINARY_DIR}/external_packages/music/src/"
+            "${PROJECT_BINARY_DIR}/${MUSIC_BACKEND_DIR}/src/"
             "${PROJECT_BINARY_DIR}/external_packages/trento/src/"
             "${PROJECT_BINARY_DIR}/external_packages/clvisc_wrapper/"
   DESTINATION "lib" # target directory
   FILES_MATCHING # install only matched files
   PATTERN "lib*.*" # selects .so, .a, .dylib, ...
   PATTERN "CMakeFiles" EXCLUDE)
+
+# Generate XscapeInstallPaths.h with the baked install-time data directory. The
+# generated header is placed in the build tree so it is on the include path.
+configure_file("${CMAKE_SOURCE_DIR}/cmake/XscapeInstallPaths.h.in"
+               "${CMAKE_BINARY_DIR}/XscapeInstallPaths.h" @ONLY)
+# Make the generated header findable for all in-tree targets.
+include_directories("${CMAKE_BINARY_DIR}")
 
 # ##############################################################################
 # Required packages   ###
@@ -361,6 +418,7 @@ if(${HEPMC_FOUND})
   message(STATUS "HepMC Include dir : " ${HEPMC_INCLUDE_DIR})
 endif()
 
+set(USE_ROOT ON)
 option(USE_ROOT "Build using ROOT Libraries and Output" OFF)
 if(USE_ROOT)
   message("Looking for ROOT ...")
@@ -411,11 +469,9 @@ include_directories(./external_packages/gtl/include)
 include_directories(./external_packages/hydro_from_external_file)
 include_directories(./external_packages/Random123)
 include_directories(./examples/)
-if(APPLE)
-  # set OpenMP_INCLUDE_DIRS to the path of the OpenMP headers for example:
-  # /opt/homebrew/opt/libomp/include
-  include_directories($ENV{OpenMP_INCLUDE_DIRS})
-endif()
+# Note: the Homebrew libomp include directory is added earlier in the OpenMP
+# section via include_directories("${OpenMP_libomp_PREFIX}/include"), so no
+# manual env-var workaround is needed here.
 
 if(USE_ROOT)
   if("${ROOT_FOUND}")
@@ -467,6 +523,32 @@ if(USE_3DGlauber)
   if(${GSL_FOUND})
     message("Building 3D-MCGlauber ...")
     add_subdirectory(./external_packages/3dMCGlauber)
+    # Override RPATH set by the vendored CMakeLists (which hard-codes the source
+    # tree LHAPDF_Lib path). Point at the install prefix lib dir instead so the
+    # installed binaries resolve LHAPDF via the installed LHAPDF_Lib.
+    set(_3dMCGlb_rpath
+        "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}"
+        "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/LHAPDF_Lib")
+    if(APPLE)
+      # relative, so an installed tree can move (the macOS wheel)
+      set(_3dMCGlb_rpath "${CMAKE_INSTALL_RPATH}"
+                         "@loader_path/../${CMAKE_INSTALL_LIBDIR}/LHAPDF_Lib")
+    endif()
+    set_target_properties(3dMCGlb 3dMCGlb.e Metropolis.e
+                          PROPERTIES INSTALL_RPATH "${_3dMCGlb_rpath}")
+    # 3dMCGlauber exports the same unnamespaced pretty_ostream as music4gpu,
+    # with a smaller layout. Whichever library loads first supplies the class to
+    # both, so a process that loads libmusic first (PyJetscape: libmusic is a
+    # direct dependency of pyjetscape_core) runs music4gpu's constructor on
+    # 3dMCGlauber's objects and aborts in free(). Bind to its own definitions,
+    # as for libiSS below. (music4gpu already links itself with
+    # -Bsymbolic-functions, which covers the other direction.)
+    if(NOT APPLE)
+      set_property(
+        TARGET 3dMCGlb
+        APPEND_STRING
+        PROPERTY LINK_FLAGS " -Wl,-Bsymbolic")
+    endif()
   else()
     message(FATAL_ERROR "GSL are necessary for 3dMCGlauber")
   endif()
@@ -490,15 +572,25 @@ if(USE_IPGLASMA)
 endif()
 
 if(USE_MUSIC)
-  if(NOT EXISTS "${CMAKE_SOURCE_DIR}/external_packages/music")
+  if(NOT EXISTS "${CMAKE_SOURCE_DIR}/${MUSIC_BACKEND_DIR}")
     message(
       FATAL_ERROR
-        "Error: MUSIC source has not been downloaded in external_packages by ./get_music.sh"
+        "Error: MUSIC source has not been downloaded in external_packages by ./get_music.sh (CPU) or ./get_music4gpu.sh (GPU)"
     )
   endif()
   if(${GSL_FOUND})
-    message("Building MUSIC ...")
-    add_subdirectory(./external_packages/music)
+    message("Building MUSIC (${MUSIC_BACKEND_DIR}) ...")
+    add_subdirectory(./${MUSIC_BACKEND_DIR})
+    # Override the vendored install destination (CMAKE_HOME_DIRECTORY) so that
+    # the MUSIC library and executable land in the proper prefix lib/bin dirs.
+    if(APPLE)
+      set_target_properties(music PROPERTIES INSTALL_RPATH
+                                             "${CMAKE_INSTALL_RPATH}")
+    else()
+      set_target_properties(
+        music PROPERTIES INSTALL_RPATH
+                         "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}")
+    endif()
   else()
     message(FATAL_ERROR "GSL are necessary for MUSIC")
   endif()
@@ -508,6 +600,27 @@ endif()
 if(USE_ISS)
   if(EXISTS "${CMAKE_SOURCE_DIR}/external_packages/iSS")
     add_subdirectory(${CMAKE_SOURCE_DIR}/external_packages/iSS)
+    # Override the vendored install destination (CMAKE_HOME_DIRECTORY).
+    if(APPLE)
+      set_target_properties(iSS PROPERTIES INSTALL_RPATH
+                                           "${CMAKE_INSTALL_RPATH}")
+    else()
+      set_target_properties(
+        iSS PROPERTIES INSTALL_RPATH
+                       "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}")
+    endif()
+    # iSS and MUSIC both export an unnamespaced class pretty_ostream, and
+    # music4gpu's has extra members. With ELF's flat symbol lookup, libiSS then
+    # runs libmusic's larger constructor on its own smaller objects and corrupts
+    # the heap (iSS::iSS aborts in malloc). -Bsymbolic binds libiSS's references
+    # to its own definitions. macOS's two-level namespace already does that, and
+    # its linker has no -Bsymbolic.
+    if(NOT APPLE)
+      set_property(
+        TARGET iSS
+        APPEND_STRING
+        PROPERTY LINK_FLAGS " -Wl,-Bsymbolic")
+    endif()
   else()
     message(
       FATAL_ERROR
@@ -520,6 +633,19 @@ endif(USE_ISS)
 if(OPENCL_FOUND AND USE_CLVISC)
   add_subdirectory(${CMAKE_SOURCE_DIR}/external_packages/clvisc_wrapper)
 endif(OPENCL_FOUND AND USE_CLVISC)
+
+if(USE_JS_CONTRIB)
+  if(NOT EXISTS "${CMAKE_SOURCE_DIR}/external_packages/js-contrib")
+    message(
+      FATAL_ERROR
+        "Error: js-contrib has not been downloaded in external_packages by ./external_packages/get_js_contrib.sh"
+    )
+  endif()
+  # Pass the per-contrib flags through to the js-contrib CMakeLists
+  set(BUILD_FNO_HYDRO ${USE_JS_FNO_HYDRO})
+  set(BUILD_PYJETSCAPE ${USE_JS_PYJETSCAPE})
+  add_subdirectory(${CMAKE_SOURCE_DIR}/external_packages/js-contrib)
+endif(USE_JS_CONTRIB)
 
 if(OPENMP_FOUND)
   target_compile_definitions(JetScape PRIVATE USE_OPENMP)
@@ -566,6 +692,10 @@ target_link_libraries(FinalStatePartons JetScape)
 
 add_executable(PythiaBrickTest ./examples/custom_examples/PythiaBrickTest.cc)
 target_link_libraries(PythiaBrickTest JetScape)
+
+add_executable(JetScapePerEventTest
+               ./examples/custom_examples/JetScapePerEventTest.cc)
+target_link_libraries(JetScapePerEventTest JetScape)
 
 if(USE_MUSIC AND USE_ISS)
   add_executable(MUSICMainClockTest
@@ -671,9 +801,9 @@ if(USE_3DGlauber)
 endif()
 
 if(USE_MUSIC)
-  if(EXISTS "${CMAKE_SOURCE_DIR}/external_packages/music/EOS/")
+  if(EXISTS "${CMAKE_SOURCE_DIR}/${MUSIC_BACKEND_DIR}/EOS/")
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/EOS)
-    file(COPY ${CMAKE_SOURCE_DIR}/external_packages/music/EOS/
+    file(COPY ${CMAKE_SOURCE_DIR}/${MUSIC_BACKEND_DIR}/EOS/
          DESTINATION ${CMAKE_BINARY_DIR}/EOS)
     file(COPY ${CMAKE_SOURCE_DIR}/examples/test_music_files/music_input
          DESTINATION ${CMAKE_BINARY_DIR})
@@ -709,3 +839,237 @@ else()
     "Warning: LBT-tables have not been downloaded in external_packages by ./get_lbtTab.sh; LBT-brickTest will NOT run properly."
   )
 endif()
+
+# ##############################################################################
+# Build-tree export for js-contrib and other out-of-tree consumers          ###
+# Must live here — AFTER all optional add_subdirectory() calls — so every   ###
+# in-tree target already exists when export() is invoked.                   ###
+# ##############################################################################
+set(_js_export_targets JetScape JetScapeThird GTL libtrento Cornelius)
+if(${HDF5_FOUND})
+  list(APPEND _js_export_targets hydroFromFile)
+endif()
+if(USE_IPGLASMA)
+  list(APPEND _js_export_targets ipglasma_lib)
+endif()
+if(USE_3DGlauber)
+  list(APPEND _js_export_targets 3dMCGlb)
+endif()
+if(USE_MUSIC)
+  list(APPEND _js_export_targets music)
+endif()
+if(USE_ISS)
+  list(APPEND _js_export_targets iSS)
+endif()
+if(OPENCL_FOUND AND USE_CLVISC)
+  list(APPEND _js_export_targets clviscwrapper)
+endif()
+export(TARGETS ${_js_export_targets}
+       FILE "${CMAKE_BINARY_DIR}/JetScapeTargets.cmake")
+configure_file(${CMAKE_SOURCE_DIR}/cmake/JetScapeConfig.cmake.in
+               "${CMAKE_BINARY_DIR}/JetScapeConfig.cmake" @ONLY)
+
+# ##############################################################################
+# Phase 2 install rules — bin / lib / share/xscape                          ###
+# ##############################################################################
+
+# ---- Executables (always) ----
+# Component xscape_runtime: what an installed X-SCAPE needs to run (runJetscape,
+# the libraries, the data without the LBT tables, which are component
+# xscape_lbt), e.g. the macOS xscape wheel: `cmake --install <build> --component
+# xscape_runtime`.  Rules without a component also go to the vendored packages'
+# install directory, the source tree.
+install(TARGETS runJetscape RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+                                    COMPONENT xscape_runtime)
+install(TARGETS readerTest FinalStateHadrons FinalStatePartons PythiaBrickTest
+                JetScapePerEventTest
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+
+if(USE_MUSIC AND USE_ISS)
+  install(TARGETS MUSICMainClockTest MUSICTest
+          RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+  if(USE_3DGlauber)
+    install(TARGETS PythiaIsrTest PythiaIsrMUSIC
+            RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+  endif()
+endif()
+
+if(USE_SMASH)
+  install(TARGETS SMASHInitialCondition SMASHNucleusTest
+          RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
+
+install(
+  PROGRAMS "${CMAKE_SOURCE_DIR}/examples/run_in_workdir.sh"
+           "${CMAKE_SOURCE_DIR}/examples/run_xml.py"
+  DESTINATION "${CMAKE_INSTALL_BINDIR}"
+  COMPONENT xscape_runtime)
+
+# ---- Standalone reader library ----
+install(
+  TARGETS JetScapeReader
+  EXPORT XSCAPETargets
+  LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+
+# ---- Core framework libraries ----
+set(_install_targets JetScape JetScapeThird GTL libtrento Cornelius)
+if(${HDF5_FOUND})
+  list(APPEND _install_targets hydroFromFile)
+endif()
+if(USE_IPGLASMA)
+  list(APPEND _install_targets ipglasma_lib)
+endif()
+if(USE_3DGlauber)
+  list(APPEND _install_targets 3dMCGlb)
+endif()
+if(USE_MUSIC)
+  list(APPEND _install_targets music)
+endif()
+if(USE_ISS)
+  list(APPEND _install_targets iSS)
+endif()
+if(OPENCL_FOUND AND USE_CLVISC)
+  list(APPEND _install_targets clviscwrapper)
+endif()
+# Set the install-interface include directory on JetScape so that imported
+# targets advertise the right path to downstream find_package() consumers.
+target_include_directories(
+  JetScape INTERFACE $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_include_directories(
+  JetScapeReader INTERFACE $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+
+install(
+  TARGETS ${_install_targets}
+  EXPORT XSCAPETargets
+  LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT xscape_runtime
+  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+  RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT xscape_runtime)
+
+# MUSIC's Metal shaders next to libmusic.dylib, where MetalPipelines.mm looks
+# (dladdr); music4gpu's own rule puts them into the source tree.
+if(USE_MUSIC AND USE_METAL)
+  install(
+    FILES "${CMAKE_BINARY_DIR}/${MUSIC_BACKEND_DIR}/src/music_kernels.metallib"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    COMPONENT xscape_runtime)
+endif()
+
+# ---- Data assets → share/xscape ----
+install(
+  DIRECTORY "${CMAKE_SOURCE_DIR}/config/"
+  DESTINATION "${XSCAPE_DATADIR}/config"
+  COMPONENT xscape_runtime)
+
+if(USE_MUSIC)
+  if(EXISTS "${CMAKE_SOURCE_DIR}/${MUSIC_BACKEND_DIR}/EOS/")
+    install(
+      DIRECTORY "${CMAKE_SOURCE_DIR}/${MUSIC_BACKEND_DIR}/EOS/"
+      DESTINATION "${XSCAPE_DATADIR}/EOS"
+      COMPONENT xscape_runtime)
+  endif()
+  if(EXISTS "${CMAKE_SOURCE_DIR}/examples/test_music_files/music_input")
+    install(
+      FILES "${CMAKE_SOURCE_DIR}/examples/test_music_files/music_input"
+      DESTINATION "${XSCAPE_DATADIR}"
+      COMPONENT xscape_runtime)
+  endif()
+endif()
+
+if(USE_ISS)
+  if(EXISTS "${CMAKE_SOURCE_DIR}/external_packages/iSS/iSS_tables")
+    install(
+      DIRECTORY "${CMAKE_SOURCE_DIR}/external_packages/iSS/iSS_tables/"
+      DESTINATION "${XSCAPE_DATADIR}/iSS_tables"
+      COMPONENT xscape_runtime)
+  endif()
+  if(EXISTS "${CMAKE_SOURCE_DIR}/external_packages/iSS/iSS_parameters.dat")
+    install(
+      FILES "${CMAKE_SOURCE_DIR}/external_packages/iSS/iSS_parameters.dat"
+      DESTINATION "${XSCAPE_DATADIR}"
+      COMPONENT xscape_runtime)
+  endif()
+endif()
+
+if(USE_3DGlauber)
+  if(EXISTS "${CMAKE_SOURCE_DIR}/external_packages/3dMCGlauber/tables/")
+    install(
+      DIRECTORY "${CMAKE_SOURCE_DIR}/external_packages/3dMCGlauber/tables/"
+      DESTINATION "${XSCAPE_DATADIR}/tables"
+      COMPONENT xscape_runtime)
+  endif()
+  if(EXISTS "${CMAKE_SOURCE_DIR}/external_packages/3dMCGlauber/eps09/")
+    install(
+      DIRECTORY "${CMAKE_SOURCE_DIR}/external_packages/3dMCGlauber/eps09/"
+      DESTINATION "${XSCAPE_DATADIR}/eps09"
+      COMPONENT xscape_runtime)
+  endif()
+  if(EXISTS "${CMAKE_SOURCE_DIR}/external_packages/3dMCGlauber/LHAPDF_Lib/")
+    install(
+      DIRECTORY "${CMAKE_SOURCE_DIR}/external_packages/3dMCGlauber/LHAPDF_Lib/"
+      DESTINATION "${XSCAPE_DATADIR}/LHAPDF_Lib"
+      COMPONENT xscape_runtime)
+  endif()
+  if(EXISTS "${CMAKE_SOURCE_DIR}/external_packages/3dMCGlauber/input")
+    install(
+      FILES "${CMAKE_SOURCE_DIR}/external_packages/3dMCGlauber/input"
+      DESTINATION "${XSCAPE_DATADIR}"
+      RENAME "mcglauber.input"
+      COMPONENT xscape_runtime)
+  endif()
+endif()
+
+if(EXISTS "${CMAKE_SOURCE_DIR}/external_packages/trento/nucleusConfigs/")
+  install(
+    DIRECTORY "${CMAKE_SOURCE_DIR}/external_packages/trento/nucleusConfigs/"
+    DESTINATION "${XSCAPE_DATADIR}/nucleusConfigs"
+    COMPONENT xscape_runtime)
+endif()
+
+if(EXISTS "${CMAKE_SOURCE_DIR}/src/initialstate/data_table/")
+  install(
+    DIRECTORY "${CMAKE_SOURCE_DIR}/src/initialstate/data_table/"
+    DESTINATION "${XSCAPE_DATADIR}/data_table"
+    COMPONENT xscape_runtime)
+endif()
+
+if(EXISTS "${CMAKE_SOURCE_DIR}/external_packages/LBT-tables/")
+  install(
+    DIRECTORY "${CMAKE_SOURCE_DIR}/external_packages/LBT-tables/"
+    DESTINATION "${XSCAPE_DATADIR}/LBT-tables"
+    COMPONENT xscape_lbt)
+endif()
+
+# ---- Generated header (XscapeInstallPaths.h) → include ----
+install(FILES "${CMAKE_BINARY_DIR}/XscapeInstallPaths.h"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
+# ---- CMake package config (find_package(XSCAPE)) -------------------------
+# Generate the installed XSCAPEConfig.cmake from the .in template. PATH_VARS
+# causes @PACKAGE_<var>@ tokens to expand to prefix-relative absolute paths at
+# use-time (relocatable — survives prefix moves).
+configure_package_config_file(
+  "${CMAKE_SOURCE_DIR}/cmake/XSCAPEConfig.cmake.in"
+  "${CMAKE_BINARY_DIR}/XSCAPEConfig.cmake"
+  INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/XSCAPE"
+  PATH_VARS CMAKE_INSTALL_INCLUDEDIR XSCAPE_DATADIR)
+
+# Export the installed targets (generates XSCAPETargets.cmake in the prefix)
+install(
+  EXPORT XSCAPETargets
+  NAMESPACE XSCAPE::
+  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/XSCAPE")
+
+# Install the generated config file
+install(FILES "${CMAKE_BINARY_DIR}/XSCAPEConfig.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/XSCAPE")
+
+# ---- JetScape compat shim (find_package(JetScape) → XSCAPE::JetScape) ----
+# js-contrib and other consumers that call find_package(JetScape) against an
+# installed prefix will find this shim in lib/cmake/JetScape/.  It delegates to
+# the real XSCAPEConfig.cmake and exposes a plain "JetScape" target. The file
+# contains no @VAR@ substitutions so copy verbatim (COPYONLY).
+install(
+  FILES "${CMAKE_SOURCE_DIR}/cmake/JetScapeCompatConfig.cmake.in"
+  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/JetScape"
+  RENAME JetScapeConfig.cmake)
