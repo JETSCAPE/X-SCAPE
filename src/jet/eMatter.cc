@@ -1115,10 +1115,10 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
           // rate_per_vol ~ GeV^-2 from eA table
           // nuclear_dens ~ fm^-3 
           // dt_lrf ~ time ~ fm
-          // product is dimensionless
+          // product is fm^2 GeV^-2
           // cout << "ener " << pIn[i].e() << endl;
           double rate_per_vol = interpolate_pdf_tables(pIn[i].e(), pIn[i].pid(), 1);
-          prob_el = exp(-1*nuclear_dens*rate_per_vol * dt_lrf);
+          prob_el = exp(-1*nuclear_dens*rate_per_vol * dt_lrf * pow(0.1973,2.));
 
           // muD2 = 6.0 * pi * soln_alphas * tempLoc * tempLoc;
           // prob_el = 42.0 * zeta3 * el_CR  * tempLoc / 6.0 / pi /
@@ -6160,12 +6160,12 @@ double eMatter::interpolate_pdf_tables(double EOriginal, int pid, int type) {
   }
 
   //find the table we want
-  vector<double>& tabletouse = pdf_g_rate;
-  if (pid==21) { tabletouse = (type==1) ? pdf_g_rate : pdf_g_qhat; }
-  else if (abs(pid)<3) { tabletouse = (type==1) ? pdf_q_rate : pdf_q_qhat; }
+  vector<double>* tabletouse;
+  if (pid==21) { tabletouse = (type==1) ? &pdf_g_rate : &pdf_g_qhat; }
+  else if (abs(pid)<3) { tabletouse = (type==1) ? &pdf_q_rate : &pdf_q_qhat; }
   else { return 0; }
 
-  return (1-rweight)*tabletouse[lindex] + rweight*tabletouse[rindex];
+  return (1-rweight)*(*tabletouse)[lindex] + rweight*(*tabletouse)[rindex];
 }
 
 void eMatter::read_tables() { // intialize various tables for LBT
