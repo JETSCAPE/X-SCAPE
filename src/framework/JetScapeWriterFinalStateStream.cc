@@ -64,6 +64,7 @@ JetScapeWriterFinalStateStream<T>::JetScapeWriterFinalStateStream(string m_file_
   particles{},
   writeCentrality{false},
   writePtHat{false},
+  writeNcoll{false},
   particleStatusToSkip{},
   output_file{},
   headerVersion{2},
@@ -93,6 +94,13 @@ template <class T> void JetScapeWriterFinalStateStream<T>::WriteEvent() {
     if (writePtHat) {
       pt_hat_text += "\tpt_hat\t";
       pt_hat_text += std::to_string(GetHeader().GetPtHat());
+    }
+
+    //Optionally write Ncoll value to event header
+    std::string ncoll_text = "";
+    if (writeNcoll) {
+      ncoll_text += "\tNcoll\t";
+      ncoll_text += std::to_string(static_cast<int>(GetHeader().GetNcoll()));
     }
   
     // We cannot write directly to the file since we don't know how many particles we have in the filtered case.
@@ -143,6 +151,7 @@ template <class T> void JetScapeWriterFinalStateStream<T>::WriteEvent() {
     output_file
         << centrality_text
         << pt_hat_text
+        << ncoll_text
         <<  "\n";
   
     // Finally, write the particles
@@ -156,6 +165,7 @@ template <class T> void JetScapeWriterFinalStateStream<T>::WriteEvent() {
     const float vertex_z = static_cast<float>(GetHeader().GetVertexZ());
     const float centrality = static_cast<float>(GetHeader().GetEventCentrality());
     const float pt_hat = static_cast<float>(GetHeader().GetPtHat());
+    const int ncoll = static_cast<int>(GetHeader().GetNcoll());
 
     // Write the event number, weight, and event plane angle, ...
     output_file.write(reinterpret_cast<const char*>(&event_number), sizeof(int));
@@ -166,6 +176,7 @@ template <class T> void JetScapeWriterFinalStateStream<T>::WriteEvent() {
     output_file.write(reinterpret_cast<const char*>(&vertex_z), sizeof(float));
     output_file.write(reinterpret_cast<const char*>(&centrality), sizeof(float));
     output_file.write(reinterpret_cast<const char*>(&pt_hat), sizeof(float));
+    output_file.write(reinterpret_cast<const char*>(&ncoll), sizeof(int));
 
     // Create a vector of int to store the pid, pstat values
     std::vector<int> pid_values;
@@ -222,6 +233,8 @@ template <class T> void JetScapeWriterFinalStateStream<T>::InitTask() {
   writeCentrality = static_cast<bool>(JetScapeXML::Instance()->GetElementInt({"write_centrality"}));
   // Whether to write the pt hat value for each event
   writePtHat = static_cast<bool>(JetScapeXML::Instance()->GetElementInt({"write_pthat"}));
+  //Whether to write the ncoll value for each event
+  writeNcoll = static_cast<bool>(JetScapeXML::Instance()->GetElementInt({"write_ncoll"}));
 
   // Status codes to filter out from what is written (i.e. to be skipped)
   // NOTE: Need the capitalized name here!

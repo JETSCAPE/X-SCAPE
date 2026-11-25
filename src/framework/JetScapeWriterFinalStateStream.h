@@ -68,6 +68,7 @@ protected:
   std::vector<std::shared_ptr<JetScapeParticleBase>> particles;
   bool writeCentrality;
   bool writePtHat;
+  bool writeNcoll;
   std::vector<int> particleStatusToSkip;
   bool binaryOutput;
 };
