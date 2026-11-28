@@ -53,6 +53,12 @@ class ColorlessHadronization
   bool take_recoil;
   double Lambda_QCD;
 
+  // <JetHadronization><close_pair_shift> 1 (default): the 'Making collinear
+  // partons not collinear' loop of DoHadronization shifts pz by 4 Lambda_QCD
+  // for every pair of partons closer than that in 3-momentum (not energy
+  // conserving). 0: no shift.
+  bool close_pair_shift_ = true;
+
   // <JetHadronization><reseed_per_event> 1: every event draws a seed from the
   // module's generator and reseeds with it, so each event can be reproduced
   // on its own (GetLastRandomSeed). 0 (default): Pythia runs on unbroken.

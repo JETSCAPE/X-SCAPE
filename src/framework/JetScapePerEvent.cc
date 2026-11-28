@@ -20,6 +20,8 @@
 #include "InitialState.h"
 #include "PreequilibriumDynamics.h"
 #include "SoftParticlization.h"
+#include "HardProcess.h"
+#include "IsrManager.h"
 
 #include "QueryHistory.h"
 
@@ -139,9 +141,9 @@ void JetScapePerEvent::ExecPerEvent() {
     // Check if iMatter/ISR is used
     bool imatter_is_used = false;
     for (auto it : GetTaskList()) {
-      if (it->GetId() == "PythiaGun") {
+      if (dynamic_pointer_cast<HardProcess>(it)) {   // was: GetId() == "PythiaGun"
         for (auto itt : it->GetTaskList()) {
-          if (itt->GetId() == "IsrManager") {
+          if (dynamic_pointer_cast<IsrManager>(itt)) {
             VERBOSE(1) << " iMatter is used with reuse_hydro,"
                        << " so initial state is rerun for each event.";
             imatter_is_used = true;

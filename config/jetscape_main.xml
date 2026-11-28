@@ -14,6 +14,8 @@
   <nEvents> 100 </nEvents>
   <setReuseHydro> true </setReuseHydro>
   <nReuseHydro> 10 </nReuseHydro>
+  <!-- 1: allow setReuseHydro with <Hard><ISR> (opt-in; the initial state, ISR, hard scattering and strings run every event, only the hydro is reused) -->
+  <allowReuseWithISR> 0 </allowReuseWithISR>
 
   <!-- Technical settings -->
   <debug> off </debug>
@@ -888,6 +890,8 @@
    <JetHadronization>
        <name>colored/colorless/hybrid</name>
        <take_recoil>1</take_recoil>
+       <!--colorless only: 1 = shift pz by 4 lambdaQCD for every pair of partons closer than that (as before), 0 = no shift-->
+       <close_pair_shift>1</close_pair_shift>
        <!--use eCMforHadronization only for pp collisions to introduce beam partons-->
        <!--recommended value for e+e- and AA = 0-->
        <!--in all hadronization modules put the full eCM here, this is distributed to the beam partons (1/6 for each one)-->

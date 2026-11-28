@@ -122,6 +122,16 @@ void ColorlessHadronization::InitTask() {
 
   Lambda_QCD = GetXMLElementDouble({"Eloss", "lambdaQCD"});
 
+  {
+    const std::string cps =
+        GetXMLElementText({"JetHadronization", "close_pair_shift"}, false);
+    close_pair_shift_ =
+        cps.find_first_not_of(" \t\n\r") == std::string::npos ||
+        std::stoi(cps) != 0;
+    JSINFO << "ColorlessHadronization: close-pair shift "
+           << (close_pair_shift_ ? "on" : "off (<close_pair_shift>0)");
+  }
+
   reseed_per_event_ =
       GetXMLElementInt({"JetHadronization", "reseed_per_event"}, false) == 1;
   if (reseed_per_event_) {
@@ -424,9 +434,11 @@ void ColorlessHadronization::DoHadronization(
     // Making collinear partons not collinear
     //
     // Could have dangerous effects, yet to be tested....
+    // (<close_pair_shift>0</close_pair_shift> skips it)
     //
 
-    for (unsigned int ipart = 0; ipart < pIn.size(); ++ipart) {
+    for (unsigned int ipart = 0; close_pair_shift_ && ipart < pIn.size();
+         ++ipart) {
       double px = pIn[ipart]->px();
       double py = pIn[ipart]->py();
       double pz = pIn[ipart]->pz();
