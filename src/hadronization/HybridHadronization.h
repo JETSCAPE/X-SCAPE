@@ -54,6 +54,10 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   bool beam_remnants_ = false;
   // <strip_recoil_colour>1: recoil partons (pstat 1) enter without colour tags
   bool strip_recoil_colour_ = false;
+  // <scale_negative_hadrons>0: leave the negative hadrons as Pythia made them
+  // (1, default: one common energy factor per event, see
+  // scale_kinematics_negative_hadrons)
+  bool scale_negative_hadrons_ = true;
   // the run's totals, printed by FinishTask
   struct HybridTotals {
     long events = 0, failed = 0, failed_neg = 0, retries = 0, fakes = 0,
@@ -62,6 +66,11 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          surfaces_finder = 0, remnants = 0, recoils_stripped = 0,
          extra_samples = 0, extra_failed = 0,
          hadrons = 0, hadrons_shth = 0, hadrons_neg = 0;
+    // the negative hadrons' energy factor, over all negative passes (every
+    // sample): passes with a factor, without (factor < 0: left as they are),
+    // with a factor above 1.2; sum, minimum and maximum of the factor
+    long neg_scale_n = 0, neg_scale_skipped = 0, neg_scale_above = 0;
+    double neg_scale_sum = 0., neg_scale_min = 1e30, neg_scale_max = 0.;
   } totals_, sample0_totals_;
   // the event's beam remnants (empty without 3dMCGlauber)
   vector<shared_ptr<Parton>> BeamRemnants();
@@ -601,9 +610,11 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // recomb()'s pre-filter of thermal partons (see the .cc)
   static bool reco_may_pass(HHparton& a, HHparton& b, double t_hi, double cut2);
 
-  void scale_kinematics_negative_hadrons(hadron_collection& HH_hadrons,
-                                         double shower_energy,
-                                         double positive_hadrons_energy);
+  // returns the factor (< 0: none applies); apply false: computed only
+  double scale_kinematics_negative_hadrons(hadron_collection& HH_hadrons,
+                                           double shower_energy,
+                                           double positive_hadrons_energy,
+                                           bool apply = true);
 
  protected:
   static Pythia8::Pythia pythia;

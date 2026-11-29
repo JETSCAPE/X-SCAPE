@@ -257,11 +257,20 @@ void HybridHadronization::InitTask() {
           "HybridHadronization: <beam_remnants>1 needs 3dMCGlauber "
           "(USE_3DGlauber)");
 #endif
+    tinyxml2::XMLElement* snh =
+        GetXMLElement({"JetHadronization", "scale_negative_hadrons"}, false);
+    scale_negative_hadrons_ =
+        snh == nullptr ||
+        GetXMLElementInt({"JetHadronization", "scale_negative_hadrons"},
+                         false) == 1;
     JSINFO << "HybridHadronization: beam remnants "
            << (beam_remnants_ ? "added (3dMCGlauber's remnant momentum)"
                               : "not added")
            << ", recoil colour tags "
-           << (strip_recoil_colour_ ? "dropped" : "kept");
+           << (strip_recoil_colour_ ? "dropped" : "kept")
+           << ", negative hadrons "
+           << (scale_negative_hadrons_ ? "scaled to the energy balance"
+                                       : "not scaled");
 
     if (maxM_level > 4) {
       maxM_level = 4;
@@ -1377,9 +1386,19 @@ void HybridHadronization::DoHadronization(
     // conserved when subtracting negative hadrons from the positive ones
     if (pos_ptn == 0) {
       if (HH_hadrons.num() > 0) {
-        scale_kinematics_negative_hadrons(
+        const double f = scale_kinematics_negative_hadrons(
             HH_hadrons, total_shower_energy - total_shower_energy_neg,
-            energy_hadrons);
+            energy_hadrons, scale_negative_hadrons_);
+        if (f < 0.) {
+          ++totals_.neg_scale_skipped;
+        } else {
+          ++totals_.neg_scale_n;
+          totals_.neg_scale_sum += f;
+          totals_.neg_scale_min = std::min(totals_.neg_scale_min, f);
+          totals_.neg_scale_max = std::max(totals_.neg_scale_max, f);
+          if (f > 1.2)
+            ++totals_.neg_scale_above;
+        }
       }
     }
 
@@ -1484,6 +1503,13 @@ void HybridHadronization::EndSamples() {
     totals_.extra_samples += n_frag_xml_ - 1;
     totals_.extra_failed += (t.failed - sample0_totals_.failed) +
                             (t.failed_neg - sample0_totals_.failed_neg);
+    // the negative hadrons' energy factor: over every sample
+    totals_.neg_scale_n = t.neg_scale_n;
+    totals_.neg_scale_skipped = t.neg_scale_skipped;
+    totals_.neg_scale_above = t.neg_scale_above;
+    totals_.neg_scale_sum = t.neg_scale_sum;
+    totals_.neg_scale_min = t.neg_scale_min;
+    totals_.neg_scale_max = t.neg_scale_max;
     in_extra_samples_ = false;
   }
   sample_ = 0;
@@ -1510,13 +1536,20 @@ void HybridHadronization::FinishTask() {
   JSINFO << "HybridHadronization:   hadrons " << t.hadrons << " ("
          << t.hadrons / n << " per event, shower-thermal " << t.hadrons_shth
          << "), negative hadrons " << t.hadrons_neg;
+  JSINFO << "HybridHadronization:   negative hadrons' energy factor ("
+         << (scale_negative_hadrons_ ? "applied" : "not applied")
+         << ", all samples): " << t.neg_scale_n << " negative passes, mean "
+         << (t.neg_scale_n ? t.neg_scale_sum / t.neg_scale_n : 0.) << ", min "
+         << (t.neg_scale_n ? t.neg_scale_min : 0.) << ", max "
+         << t.neg_scale_max << ", above 1.2 in " << t.neg_scale_above
+         << "; none (factor < 0) in " << t.neg_scale_skipped;
 }
 
 // scale the negative hadron energies/momenta such that the energy is
 // conserved when subtracting negative hadrons from the positive ones
-void HybridHadronization::scale_kinematics_negative_hadrons(
+double HybridHadronization::scale_kinematics_negative_hadrons(
     hadron_collection& HH_hadrons, double shower_energy,
-    double positive_hadrons_energy) {
+    double positive_hadrons_energy, bool apply) {
   double negative_hadrons_energy_initial = 0;
   for (int i = 0; i < HH_hadrons.num(); i++) {
     negative_hadrons_energy_initial += HH_hadrons[i].e();
@@ -1527,8 +1560,10 @@ void HybridHadronization::scale_kinematics_negative_hadrons(
   if (e_scaling_factor < 0.) {
     JSDEBUG << "e_scaling_factor negative, hadron energy below parton energy: "
             << positive_hadrons_energy - shower_energy << "GeV";
-    return;
+    return e_scaling_factor;
   }
+  if (!apply)  // <scale_negative_hadrons>0: the factor is only reported
+    return e_scaling_factor;
 
   for (int i = 0; i < HH_hadrons.num(); i++) {
     double new_energy = HH_hadrons[i].e() * e_scaling_factor;
@@ -1551,6 +1586,7 @@ void HybridHadronization::scale_kinematics_negative_hadrons(
       HH_hadrons[i].pz(0.0);
     }
   }
+  return e_scaling_factor;
 }
 
 void HybridHadronization::convert_color_tags_to_int_type(
