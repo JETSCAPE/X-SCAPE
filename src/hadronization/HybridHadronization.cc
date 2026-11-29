@@ -26,6 +26,11 @@
 #include "SurfaceCellInfo.h"
 #include "FluidEvolutionHistory.h"
 #include "JetScapeSignalManager.h"
+#include "HardProcess.h"
+#include "InitialState.h"
+#ifdef USE_3DGlauber
+#include "MCGlauberGenStringWrapper.h"
+#endif
 
 #include <sstream>
 #include <iostream>
@@ -223,6 +228,23 @@ void HybridHadronization::InitTask() {
       afterburner_frag_hadrons = true;
     }
     xml_intin = -1;
+
+    beam_remnants_ =
+        GetXMLElementInt({"JetHadronization", "beam_remnants"}, false) == 1;
+    strip_recoil_colour_ =
+        GetXMLElementInt({"JetHadronization", "strip_recoil_colour"}, false) ==
+        1;
+#ifndef USE_3DGlauber
+    if (beam_remnants_)
+      throw std::runtime_error(
+          "HybridHadronization: <beam_remnants>1 needs 3dMCGlauber "
+          "(USE_3DGlauber)");
+#endif
+    JSINFO << "HybridHadronization: beam remnants "
+           << (beam_remnants_ ? "added (3dMCGlauber's remnant momentum)"
+                              : "not added")
+           << ", recoil colour tags "
+           << (strip_recoil_colour_ ? "dropped" : "kept");
 
     if (maxM_level > 4) {
       maxM_level = 4;
@@ -682,13 +704,26 @@ void HybridHadronization::DoHadronization(
   // as some workflow, e.g. in recomb(), needs them to be integer in some
   // structures. Let's have a workaround and set the tags of partons which are
   // too large for an int value to a new unused value.
+  // <beam_remnants>1: the beam remnants, appended as one more "shower" so their
+  // colour tags are converted with the others; removed again below
+  const bool with_remnants = beam_remnants_;
+  if (with_remnants) {
+    shower.push_back(BeamRemnants());
+  }
   convert_color_tags_to_int_type(shower);
 
   double total_shower_energy = 0.;      // used to scale the negative hadrons
   double total_shower_energy_neg = 0.;  // used to scale the negative hadrons
+  // first remnant in HH_shower (remnants are not propagated to Tc)
+  int first_remnant = std::numeric_limits<int>::max();
   // sort positive partons into HH_shower and negative partons from LBT to
   // neg_ptns
   for (unsigned int ishower = 0; ishower < shower.size(); ++ishower) {
+    const bool is_remnant_list = with_remnants && ishower + 1 == shower.size();
+    if (is_remnant_list) {
+      first_remnant = HH_shower.num();
+      totals_.remnants += shower.at(ishower).size();
+    }
     for (unsigned int ipart = 0; ipart < shower.at(ishower).size(); ++ipart) {
       HHparton sh_parton;
       sh_parton.is_shower(true);
@@ -709,6 +744,12 @@ void HybridHadronization::DoHadronization(
                                               : sqrt(-sh_parton.mass()));
       sh_parton.col(shower.at(ishower).at(ipart)->color());
       sh_parton.acol(shower.at(ishower).at(ipart)->anti_color());
+      if (strip_recoil_colour_ && !is_remnant_list &&
+          shower.at(ishower).at(ipart)->pstat() == 1) {
+        sh_parton.col(0);
+        sh_parton.acol(0);
+        ++totals_.recoils_stripped;
+      }
 
       if (shower.at(ishower).at(ipart)->pstat() > -1) {
         HH_shower.add(sh_parton);
@@ -723,6 +764,9 @@ void HybridHadronization::DoHadronization(
     JSDEBUG << "Shower#" << ishower + 1
             << ". Number of (neg) partons to hadronize: " << neg_ptns.num();
   }
+  if (with_remnants) {
+    shower.pop_back();  // the caller's shower list as it came in
+  }
 
   // sample thermal partons, brick or hydro hypersurface
   // checking to see if we need to sample thermal partons, if either in brick or
@@ -731,6 +775,15 @@ void HybridHadronization::DoHadronization(
                      (GetCurrentEvent() % nreusehydro == 0))
                         ? true
                         : false;
+  if (inhydro) {
+    // resample whenever the hydro ran in this event: with <nReuseHydro> N it
+    // is active (until after the event) in every N-th event, as the counter
+    // above, but it also follows the hydro when an event was skipped (an
+    // exception in a module leaves the hydro's schedule shifted)
+    std::shared_ptr<FluidDynamics> hydro_ptr =
+        JetScapeSignalManager::Instance()->GetHydroPointer().lock();
+    runsampler = HH_thermal.num() == 0 || (hydro_ptr && hydro_ptr->GetActive());
+  }
 
   if (runsampler && inbrick) {
     HH_thermal.clear();  // emptying the thermal partons if we're resampling
@@ -812,8 +865,12 @@ void HybridHadronization::DoHadronization(
       surface.emplace_back(std::move(cell));
     }
 
+    // initializing sampler with random seed; every sampling of the run its own
+    // (the first as before), so the hydro events of a run do not get the same
+    // random numbers
     ThermalPartonSampler part_samp(
-        rand_seed, hydro_Tc);  // initializing sampler with random seed
+        rand_seed == 0 ? 0u : rand_seed + (unsigned int)totals_.samplings,
+        hydro_Tc);
     part_samp.set_hypersurface(surface);
     if (boost_invariant) {
       part_samp.sample_2p1d(eta_max_boost_inv);
@@ -824,6 +881,8 @@ void HybridHadronization::DoHadronization(
     JSINFO << "Hydro was sampled, generating " << part_samp.nTot()
            << " partons (" << part_samp.th_nL() << " light, "
            << part_samp.th_nS() << " strange).";
+    ++totals_.samplings;
+    totals_.thermal_sampled += part_samp.nTot();
 
     for (int ith = 0; ith < part_samp.nTot(); ++ith) {
       HHparton thparton;
@@ -885,6 +944,9 @@ void HybridHadronization::DoHadronization(
   // checking to see if partons are inside medium, and if so then propagate all
   // partons to hypersurface! also can propagate by part_prop time
   for (int i_sh = 0; i_sh < HH_shower.num(); ++i_sh) {
+    if (i_sh >= first_remnant) {
+      break;  // beam remnants: outside the medium, not propagated
+    }
     double vel[3];
     vel[0] = HH_shower[i_sh].px() / HH_shower[i_sh].e();
     vel[1] = HH_shower[i_sh].py() / HH_shower[i_sh].e();
@@ -1229,13 +1291,18 @@ void HybridHadronization::DoHadronization(
       }
       ++attempt_num;
     }
+    if (attempt_num > 1) {
+      totals_.retries += attempt_num - 1;
+    }
 
     if (!run_successfully) {
       HH_hadrons.clear();
       if (pos_ptn == 1) {
         JSWARN << "This event could not be hadronized.";
+        ++totals_.failed;
       } else {
         JSWARN << "The negative partons of this event could not be hadronized.";
+        ++totals_.failed_neg;
       }
     }
 
@@ -1264,6 +1331,14 @@ void HybridHadronization::DoHadronization(
         FourVector x(HH_hadrons[iHad].pos());
         hOut.push_back(
             std::make_shared<Hadron>(Hadron(lab, idH, stat, p, x, mH)));
+        if (pos_ptn == 0) {
+          ++totals_.hadrons_neg;
+        } else {
+          ++totals_.hadrons;
+          if (std::abs(stat) % 10 == 2) {
+            ++totals_.hadrons_shth;
+          }
+        }
 
         if (pos_ptn == 1) {  // used for scaling of negative hadrons
           energy_hadrons += HH_hadrons[iHad].e();
@@ -1278,6 +1353,69 @@ void HybridHadronization::DoHadronization(
       pythia.init();
     }
   }
+  ++totals_.events;
+  totals_.fakes += number_p_fake;
+}
+
+// The beam remnants of the event's hard scatterings, as iColored adds them:
+// each remnant parton of the hard process (ISRRotation) gets 1/N of
+// 3dMCGlauber's projectile or target remnant momentum (N hard scatterings),
+// massless. They enter as positive partons (status 0) with their colour tags.
+vector<shared_ptr<Parton>> HybridHadronization::BeamRemnants() {
+  vector<shared_ptr<Parton>> out;
+#ifdef USE_3DGlauber
+  auto ini = JetScapeSignalManager::Instance()->GetInitialStatePointer().lock();
+  auto Hard = JetScapeSignalManager::Instance()->GetHardProcessPointer().lock();
+  if (!ini || !Hard || Hard->GetTaskList().size() < 2)
+    throw std::runtime_error(
+        "HybridHadronization <beam_remnants>1: no 3dMCGlauber hard process");
+  auto MCGsecond = std::dynamic_pointer_cast<MCGlauberGenStringWrapper>(
+      Hard->GetTaskList()[1]);
+  if (!MCGsecond)
+    throw std::runtime_error(
+        "HybridHadronization <beam_remnants>1: the hard process's second task "
+        "is not MCGlauberGenStringWrapper");
+  auto Remnants = Hard->GetRemnants();
+  if (2 * ini->pTHat.size() != Remnants.size()) {
+    throw std::runtime_error(
+        "HybridHadronization: not enough remnants = " +
+        std::to_string(Remnants.size()) +
+        " scatterings = " + std::to_string(ini->pTHat.size()));
+  }
+  const double n_hard = double(ini->pTHat.size());
+  const std::vector<double> proj = MCGsecond->Get_Proj_Remnant();
+  const std::vector<double> targ = MCGsecond->Get_Targ_Remnant();
+  for (const auto& Rem : Remnants) {
+    const std::vector<double>& share = (Rem.pz() >= 0) ? proj : targ;
+    const double px = Rem.px() + share[1] / n_hard;
+    const double py = Rem.py() + share[2] / n_hard;
+    const double pz = share[3] / n_hard;
+    const double e = std::sqrt(px * px + py * py + pz * pz);
+    auto p = std::make_shared<Parton>(Rem);
+    p->reset_momentum(px, py, pz, e);
+    p->set_stat(0);
+    out.push_back(p);
+  }
+#endif
+  return out;
+}
+
+void HybridHadronization::FinishTask() {
+  const HybridTotals& t = totals_;
+  if (t.events == 0)
+    return;
+  const double n = double(t.events);
+  JSINFO << "HybridHadronization: summary: " << t.events
+         << " events, not hadronized " << t.failed << " (negative partons "
+         << t.failed_neg << "), retries " << t.retries << ", fake partons "
+         << t.fakes << " (" << t.fakes / n << " per event)";
+  JSINFO << "HybridHadronization:   thermal samplings " << t.samplings << " ("
+         << (t.samplings ? double(t.thermal_sampled) / t.samplings : 0.)
+         << " thermal partons each), beam remnants " << t.remnants
+         << ", recoils without colour " << t.recoils_stripped;
+  JSINFO << "HybridHadronization:   hadrons " << t.hadrons << " ("
+         << t.hadrons / n << " per event, shower-thermal " << t.hadrons_shth
+         << "), negative hadrons " << t.hadrons_neg;
 }
 
 // scale the negative hadron energies/momenta such that the energy is

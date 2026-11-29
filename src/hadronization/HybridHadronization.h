@@ -37,8 +37,23 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
                        vector<shared_ptr<Hadron>>& hOut,
                        vector<shared_ptr<Parton>>& pOut);
   void WriteTask(weak_ptr<JetScapeWriter> w);
+  void FinishTask();
 
  private:
+  // <beam_remnants>1: add the hard scatterings' beam remnants (with
+  // 3dMCGlauber's remnant momentum shared among them) as iColored does
+  bool beam_remnants_ = false;
+  // <strip_recoil_colour>1: recoil partons (pstat 1) enter without colour tags
+  bool strip_recoil_colour_ = false;
+  // the run's totals, printed by FinishTask
+  struct HybridTotals {
+    long events = 0, failed = 0, failed_neg = 0, retries = 0, fakes = 0,
+         samplings = 0, thermal_sampled = 0, remnants = 0, recoils_stripped = 0,
+         hadrons = 0, hadrons_shth = 0, hadrons_neg = 0;
+  } totals_;
+  // the event's beam remnants (empty without 3dMCGlauber)
+  vector<shared_ptr<Parton>> BeamRemnants();
+
   // Allows the registration of the module so that it is available to be used by
   // the Jetscape framework.
   static RegisterJetScapeModule<HybridHadronization> reg;

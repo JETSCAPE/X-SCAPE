@@ -146,6 +146,11 @@ class FluidDynamics : public JetScapeModuleBase {
   /** A weak pointer to the hadronic liquefier object. */
   std::weak_ptr<HadronicLiquefier> hadronic_liquefier_ptr;
 
+  /** SurfaceFinder on bulk_info; a slim copy throws unless allow_slim. */
+  void RunSurfaceFinder(SurfaceFinderParams params,
+                        std::vector<SurfaceCellInfo> &surface_cells,
+                        bool allow_slim);
+
  public:
   /**
    * @brief Default constructor for the FluidDynamics class.
@@ -645,6 +650,20 @@ class FluidDynamics : public JetScapeModuleBase {
    */
   void FindSurfaceFromEvolution(SurfaceFinderParams params,
                                 std::vector<SurfaceCellInfo> &surface_cells);
+
+  /**
+   * @brief Constant-temperature surface for a hadronization module (Hybrid
+   * Hadronization's thermal partons), connected through
+   * JetScapeSignalManager::ConnectGetHydroHyperSurfaceSignal(Hadronization).
+   *
+   * Same as FindAConstantTemperatureSurface, but it also runs on MUSIC's slim
+   * copy (<slim_bulk_info>1): such a module needs tau, x, y, eta,
+   * d^3sigma_mu, T and u^mu only, and the surface's pressure, pi^{mu nu} and
+   * Pi read as zero (logged once). The iSS path (FindSurfaceFromEvolution)
+   * keeps refusing a slim copy.
+   */
+  void FindSurfaceForHadronization(Jetscape::real T_sw,
+                                   std::vector<SurfaceCellInfo> &surface_cells);
 
   // all the following functions will call function GetHydroInfo()
   // to get thermaldynamic and dynamical information at a space-time point

@@ -927,6 +927,10 @@
        <colour_duplicates>fail</colour_duplicates>
        <!-- iColored only: how the colour lines that end in the medium (holes, pstat -1, of LBT or of Matter's recoils) or are broken otherwise are closed: reconnect = join the open ends within a shower by the shortest string, the holes' medium partners for the rest (default); reconnect_global = join across showers too; thermal = every hole's medium partner; fake = soft (anti)quarks along the beam; none = throw on an open line. See js-contrib docs/Plans/PLAN_lbt_colour_tags.md -->
        <colour_closure>reconnect</colour_closure>
+       <!-- hybrid only: 1 = add the beam remnants of the hard scatterings (3dMCGlauber's remnant momentum shared among them, as iColored does); 0 = none, open colour ends are closed with thermal or fake partons -->
+       <beam_remnants>0</beam_remnants>
+       <!-- hybrid only: 1 = recoil partons (pstat 1, e.g. LBT's) enter without colour tags, as Hybrid's string building assumes; 0 = keep their tags -->
+       <strip_recoil_colour>0</strip_recoil_colour>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>
