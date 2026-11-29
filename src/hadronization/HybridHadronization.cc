@@ -1321,6 +1321,11 @@ void HybridHadronization::DoHadronization(
     if (attempt_num > 1) {
       totals_.retries += attempt_num - 1;
     }
+    if (pos_ptn == 1) {  // fakes of the positive pass (all its attempts); the
+                         // first four of an event get pz = +-eCM/6
+      totals_.fakes_pos += number_p_fake;
+      totals_.fakes_pos_pz += std::min(number_p_fake, 4);
+    }
 
     if (!run_successfully) {
       HH_hadrons.clear();
@@ -1435,7 +1440,9 @@ void HybridHadronization::FinishTask() {
   JSINFO << "HybridHadronization: summary: " << t.events
          << " events, not hadronized " << t.failed << " (negative partons "
          << t.failed_neg << "), retries " << t.retries << ", fake partons "
-         << t.fakes << " (" << t.fakes / n << " per event)";
+         << t.fakes << " (" << t.fakes / n << " per event; positive pass "
+         << t.fakes_pos << ", of them with pz = +-eCM/6 " << t.fakes_pos_pz
+         << ")";
   JSINFO << "HybridHadronization:   thermal samplings " << t.samplings << " ("
          << (t.samplings ? double(t.thermal_sampled) / t.samplings : 0.)
          << " thermal partons each; surfaces: the hydro's " << t.surfaces_hydro

@@ -48,7 +48,8 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // the run's totals, printed by FinishTask
   struct HybridTotals {
     long events = 0, failed = 0, failed_neg = 0, retries = 0, fakes = 0,
-         samplings = 0, thermal_sampled = 0, surfaces_hydro = 0,
+         samplings = 0, thermal_sampled = 0, surfaces_hydro = 0, fakes_pos = 0,
+         fakes_pos_pz = 0,
          surfaces_finder = 0, remnants = 0, recoils_stripped = 0,
          hadrons = 0, hadrons_shth = 0, hadrons_neg = 0;
   } totals_;
