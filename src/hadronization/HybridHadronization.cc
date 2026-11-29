@@ -294,6 +294,32 @@ void HybridHadronization::InitTask() {
     if (tinyxml2::XMLElement* e =
             GetXMLElement({"JetHadronization", "cluster_strange_weight"}, false))
       e->QueryDoubleText(&cluster_strange_weight_);
+    if (GetXMLElement({"JetHadronization", "cluster_thermal_pairs"}, false))
+      cluster_thermal_pairs_ =
+          GetXMLElementInt({"JetHadronization", "cluster_thermal_pairs"},
+                           false) == 1;
+    if (GetXMLElement({"JetHadronization", "cluster_partner"}, false)) {
+      std::string cp =
+          GetXMLElementText({"JetHadronization", "cluster_partner"}, false);
+      cp.erase(0, cp.find_first_not_of(" \t\n"));
+      cp.erase(cp.find_last_not_of(" \t\n") + 1);
+      if (cp == "nearest" || cp.empty())
+        cluster_partner_ = 0;
+      else if (cp == "min_mass")
+        cluster_partner_ = 1;
+      else if (cp == "comoving")
+        cluster_partner_ = 2;
+      else
+        throw std::runtime_error(
+            "HybridHadronization: <cluster_partner> must be nearest, min_mass "
+            "or comoving, not '" + cp + "'");
+    }
+    if (cluster_partner_ != 0)
+      JSINFO << "HybridHadronization: string-repair partner of non-thermal "
+                "ends: "
+             << (cluster_partner_ == 1 ? "min_mass" : "comoving")
+             << " among the thermal partons within " << std::sqrt(dist2cut)
+             << " fm (<thermreco_distmax>), else the nearest";
     if (debug_cluster_mass_ > 0)
       JSINFO << "HybridHadronization: string-mass diagnostic on (level "
              << debug_cluster_mass_ << (debug_cluster_mass_ > 1
@@ -302,7 +328,9 @@ void HybridHadronization::InitTask() {
     if (cluster_step_)
       JSINFO << "HybridHadronization: cluster step on: light q-qbar singlets "
                 "with a thermal end below "
-             << cluster_mmax_ << " GeV decay to two mesons (status +-832)";
+             << cluster_mmax_ << " GeV decay to two mesons (status +-832); "
+             << (cluster_thermal_pairs_ ? "shower-thermal and thermal-thermal"
+                                        : "shower-thermal only");
 
     if (maxM_level > 4) {
       maxM_level = 4;
@@ -846,6 +874,7 @@ void HybridHadronization::DoHadronization(
     }
   }
 
+  bool sampled_now = false;  // for the thermal spectrum of the diagnostic
   if (runsampler && inbrick) {
     HH_thermal.clear();  // emptying the thermal partons if we're resampling
     ThermalPartonSampler brick(rand_seed, hydro_Tc);  // creating a thermal
@@ -854,6 +883,7 @@ void HybridHadronization::DoHadronization(
     brick.brick_flow(0., 0., 0.);
     brick.sample_brick();
 
+    sampled_now = true;
     JSINFO << "A " << brickL << " fm brick was sampled, generating "
            << brick.nTot() << " partons (" << brick.th_nL() << " light, "
            << brick.th_nS() << " strange).";
@@ -985,6 +1015,7 @@ void HybridHadronization::DoHadronization(
                  << part_samp.nTot() << " partons.";
     }
     ++totals_.samplings;
+    sampled_now = true;
     totals_.thermal_sampled += part_samp.nTot();
 
     for (int ith = 0; ith < part_samp.nTot(); ++ith) {
@@ -1016,6 +1047,13 @@ void HybridHadronization::DoHadronization(
       HH_thermal[i].sibling(findthermalsibling(i, HH_thermal));
       HH_thermal[i].is_used(false);
     }
+  }
+
+  if (sampled_now && debug_cluster_mass_ > 0) {
+    for (int i = 0; i < HH_thermal.num(); ++i)
+      fill_thermal_hist(0, HH_thermal[i].e(),
+                        std::sqrt(HH_thermal[i].px() * HH_thermal[i].px() +
+                                  HH_thermal[i].py() * HH_thermal[i].py()));
   }
 
   if (!inbrick && !inhydro) {  // propagate positive and negative partons for
@@ -1425,6 +1463,7 @@ void HybridHadronization::DoHadronization(
         c.above_mmax += a.above_mmax;
         c.below_threshold += a.below_threshold;
         c.heavy += a.heavy;
+        c.thth_kept += a.thth_kept;
         c.hadrons += a.hadrons;
         c.charge_bad += a.charge_bad;
         c.strange_bad += a.strange_bad;
@@ -1617,6 +1656,19 @@ void HybridHadronization::FinishTask() {
   if (debug_cluster_mass_ > 0) {
     print_string_diagnostic();
   }
+  if (cluster_partner_ != 0) {
+    const PartnerTotals& p = partner_totals_;
+    JSINFO << "HybridHadronization: partner choice "
+           << (cluster_partner_ == 1 ? "min_mass" : "comoving")
+           << " (all calls of findcloserepl for non-thermal ends, all "
+              "attempts): calls "
+           << p.calls << ", nearest was an LBT parton (kept) " << p.lbt_kept
+           << ", no thermal parton within the cut (nearest kept) "
+           << p.none_in_cut << ", partner changed " << p.changed
+           << ", mean candidates within the cut "
+           << (p.calls > p.lbt_kept ? p.candidates_sum / (p.calls - p.lbt_kept)
+                                    : 0.);
+  }
   if (cluster_step_) {
     const ClusterTotals& c = cluster_totals_;
     JSINFO << "HybridHadronization: cluster step (all samples, mmax "
@@ -1627,7 +1679,8 @@ void HybridHadronization::FinishTask() {
            << c.decayed_shth << ", thermal-thermal " << c.decayed_thth
            << "), above mmax "
            << c.above_mmax << ", below the two-meson threshold "
-           << c.below_threshold << ", heavy flavour " << c.heavy;
+           << c.below_threshold << ", heavy flavour " << c.heavy
+           << ", thermal-thermal left to Pythia " << c.thth_kept;
     std::ostringstream sp;
     std::vector<std::pair<long, int>> by_n;
     for (const auto& s : c.species)
@@ -1650,6 +1703,28 @@ void HybridHadronization::diagnose_strings() {
   cluster_diag_attempt_.clear();
   cluster_diag_junc_systems_attempt_ = 0;
   cluster_diag_junc_partons_attempt_ = 0;
+  th_in_strings_att_ = th_used_att_ = th_unmatched_att_ = 0;
+  th_in_thth_att_ = th_used_thth_att_ = 0;
+  std::fill(&thermal_hist_att_[0][0][0], &thermal_hist_att_[0][0][0] + 200, 0L);
+  const bool positive = !in_negative_pass_;
+  // positive pass: is this thermal parton of a plain string marked used in
+  // HH_thermal (so that it enters the negative pass as a hole)? 1 used,
+  // 0 not used, -1 not found (matched by flavour and three-momentum)
+  auto thermal_used = [&](HHparton& p) {
+    for (int k = 0; k < HH_thermal.num(); ++k) {
+      HHparton& t = HH_thermal[k];
+      // flavour and three-momentum (to 1e-6 GeV: the copies can differ in
+      // the last bits)
+      if (t.id() == p.id() && std::abs(t.px() - p.px()) < 1e-6 &&
+          std::abs(t.py() - p.py()) < 1e-6 && std::abs(t.pz() - p.pz()) < 1e-6)
+        return t.is_used() ? 1 : 0;
+    }
+    return -1;
+  };
+  auto bin = [](double v) {
+    int b = int(v / 0.1);
+    return (b >= 0 && b < 50) ? b : -1;
+  };
   const int nrem = HH_pyremn.num();
   const int b = std::min(std::max(pyremn_strings_begin_, 0), nrem);
   // the junction systems before the plain strings: their fake baryons
@@ -1686,6 +1761,61 @@ void HybridHadronization::diagnose_strings() {
     s.kind = kind;
     s.end1 = e1;
     s.end2 = e2;
+    const bool shth = kind == 0 && s.n == 2 && e1 + e2 == 1 && e1 != 2 && e2 != 2;
+    const bool thth = kind == 0 && s.n == 2 && e1 == 1 && e2 == 1;
+    for (int i : idx) {
+      HHparton& p = HH_pyremn[i];
+      if (!p.is_thermal() || p.is_fakeparton())
+        continue;
+      const double pt = std::sqrt(p.px() * p.px() + p.py() * p.py());
+      if (shth) {
+        s.eth = p.e();
+        s.pth = pt;
+      }
+      if (!positive)
+        continue;
+      int b;
+      if ((b = bin(p.e())) >= 0) ++thermal_hist_att_[1][0][b];
+      if ((b = bin(pt)) >= 0) ++thermal_hist_att_[1][1][b];
+      if (shth) {
+        if ((b = bin(p.e())) >= 0) ++thermal_hist_att_[0][0][b];
+        if ((b = bin(pt)) >= 0) ++thermal_hist_att_[0][1][b];
+      }
+      const int u = thermal_used(p);
+      if (u == -1 && debug_cluster_mass_ > 1) {
+        // the thermal-list entry nearest in position, for comparison
+        int kbest = -1;
+        double d2 = 1e300;
+        for (int k = 0; k < HH_thermal.num(); ++k) {
+          const double d = p.posDif2(HH_thermal[k]) +
+                           std::pow(p.x_t() - HH_thermal[k].x_t(), 2);
+          if (HH_thermal[k].id() == p.id() && d < d2) {
+            d2 = d;
+            kbest = k;
+          }
+        }
+        std::ostringstream os;
+        os << "HybridThermalUnmatched ev " << GetCurrentEvent() << " id "
+           << p.id() << " p " << p.e() << " " << p.px() << " " << p.py() << " "
+           << p.pz() << " m " << p.mass() << " remnant " << p.is_remnant()
+           << " decayedglu " << p.is_decayedglu() << " par " << p.par()
+           << " orig " << p.orig() << " ends " << e1 << e2;
+        if (kbest >= 0) {
+          HHparton& t = HH_thermal[kbest];
+          os << " | nearest same-flavour thermal: dist " << std::sqrt(d2)
+             << " p " << t.e() << " " << t.px() << " " << t.py() << " "
+             << t.pz() << " used " << t.is_used();
+        }
+        JSINFO << os.str();
+      }
+      ++th_in_strings_att_;
+      th_used_att_ += (u == 1);
+      th_unmatched_att_ += (u == -1);
+      if (thth) {
+        ++th_in_thth_att_;
+        th_used_thth_att_ += (u == 1);
+      }
+    }
     cluster_diag_attempt_.push_back(s);
   };
   // follows the colour line from start; returns the kind (0 ends on a parton
@@ -1742,6 +1872,17 @@ void HybridHadronization::commit_string_diagnostic(bool positive_pass) {
   const int k = positive_pass ? 0 : 1;
   cluster_diag_junc_systems_[k] += cluster_diag_junc_systems_attempt_;
   cluster_diag_junc_partons_[k] += cluster_diag_junc_partons_attempt_;
+  if (positive_pass) {
+    th_in_strings_ += th_in_strings_att_;
+    th_used_ += th_used_att_;
+    th_unmatched_ += th_unmatched_att_;
+    th_in_thth_ += th_in_thth_att_;
+    th_used_thth_ += th_used_thth_att_;
+    for (int a = 0; a < 2; ++a)
+      for (int v = 0; v < 2; ++v)
+        for (int b = 0; b < 50; ++b)
+          thermal_hist_[a + 1][v][b] += thermal_hist_att_[a][v][b];
+  }
   static const char* et = "stf";
   for (const auto& s : cluster_diag_attempt_) {
     cluster_diag_all_[k].push_back(s);
@@ -1750,7 +1891,8 @@ void HybridHadronization::commit_string_diagnostic(bool positive_pass) {
              << sample_ << " pass " << (positive_pass ? "+" : "-") << " kind "
              << s.kind << " n " << s.n << " m " << s.m << " emax " << s.emax
              << " ends " << (s.end1 >= 0 ? et[s.end1] : '-')
-             << (s.end2 >= 0 ? et[s.end2] : '-');
+             << (s.end2 >= 0 ? et[s.end2] : '-') << " eth " << s.eth << " pth "
+             << s.pth;
     }
   }
   cluster_diag_attempt_.clear();
@@ -1829,6 +1971,35 @@ void HybridHadronization::print_string_diagnostic() {
     JSINFO << "HybridHadronization:   two-parton sh-th by hardest parton E (GeV):"
            << eb.str();
   }
+  JSINFO << "HybridHadronization:   thermal partons in the positive pass's "
+            "plain strings: "
+         << th_in_strings_ << ", marked used (holes in the negative pass) "
+         << th_used_ << ", not found in the thermal list " << th_unmatched_
+         << "; of them in thermal-thermal pairs " << th_in_thth_ << ", used "
+         << th_used_thth_;
+  static const char* hn[3] = {"sampled", "shth_end", "in_strings"};
+  static const char* vn[2] = {"E", "pT"};
+  for (int k = 0; k < 3; ++k) {
+    for (int v = 0; v < 2; ++v) {
+      std::ostringstream os;
+      long tot = 0;
+      for (int b = 0; b < 50; ++b) {
+        os << " " << thermal_hist_[k][v][b];
+        tot += thermal_hist_[k][v][b];
+      }
+      JSINFO << "HybridThermalHist " << hn[k] << " " << vn[v]
+             << " bins 50 0 5 total " << tot << " counts" << os.str();
+    }
+  }
+}
+
+void HybridHadronization::fill_thermal_hist(int k, double e, double pt) {
+  int b = int(e / 0.1);
+  if (b >= 0 && b < 50)
+    ++thermal_hist_[k][0][b];
+  b = int(pt / 0.1);
+  if (b >= 0 && b < 50)
+    ++thermal_hist_[k][1][b];
 }
 
 // ---------------------------------------------------------------------------
@@ -1977,6 +2148,10 @@ void HybridHadronization::cluster_decay() {
       continue;
     if (!q.is_thermal() && !qb.is_thermal())
       continue;
+    if (q.is_thermal() && qb.is_thermal() && !cluster_thermal_pairs_) {
+      ++cluster_attempt_.thth_kept;  // <cluster_thermal_pairs>0
+      continue;
+    }
     ++cluster_attempt_.candidates;
     if (q.id() > 3 || -qb.id() > 3) {
       ++cluster_attempt_.heavy;
@@ -7019,6 +7194,70 @@ int HybridHadronization::findcloserepl(HHparton ptn, int iptn, bool lbt,
       if (distnow < dist2min) {
         qrk_close = i + 1;
         dist2min = distnow;
+      }
+    }
+  }
+
+  // <cluster_partner> (phase 2): the open end of a non-thermal parton gets,
+  // instead of the nearest thermal parton, the one with the smallest pair
+  // mass (min_mass) or the smallest opening angle (comoving) among the
+  // acceptable thermal partons within the recombination distance cut
+  // (<thermreco_distmax>, in this function's distance); none within the cut:
+  // the nearest, as before. An LBT parton found as the nearest stays.
+  if (cluster_partner_ != 0 && thm && !ptn.is_thermal() &&
+      qrk_close != 999999999) {
+    ++partner_totals_.calls;
+    if (qrk_close > 0) {
+      ++partner_totals_.lbt_kept;
+    } else {
+      int best = -1, ncand = 0;
+      double bestv = std::numeric_limits<double>::max();
+      const double pp = std::sqrt(ptn.px() * ptn.px() + ptn.py() * ptn.py() +
+                                  ptn.pz() * ptn.pz());
+      for (int i = 0; i < therm.num(); ++i) {
+        if (((therm[i].id() > 0) && (therm[i].col() != 0)) ||
+            ((therm[i].id() < 0) && (therm[i].acol() != 0))) {
+          continue;
+        }
+        if ((ptn.id() * therm[i].id() > 0) || therm[i].is_used() ||
+            ((iptn < 0) && (-i == iptn + 1))) {
+          continue;
+        }
+        const double distnow =
+            ptn.posDif2(therm[i]) +
+            (ptn.x_t() - therm[i].x_t()) * (ptn.x_t() - therm[i].x_t());
+        if (distnow > dist2cut) {
+          continue;
+        }
+        ++ncand;
+        double v;
+        if (cluster_partner_ == 1) {  // pair mass squared
+          const double E = ptn.e() + therm[i].e(),
+                       px = ptn.px() + therm[i].px(),
+                       py = ptn.py() + therm[i].py(),
+                       pz = ptn.pz() + therm[i].pz();
+          v = E * E - px * px - py * py - pz * pz;
+        } else {  // minus the cosine of the opening angle
+          const double pt = std::sqrt(therm[i].px() * therm[i].px() +
+                                      therm[i].py() * therm[i].py() +
+                                      therm[i].pz() * therm[i].pz());
+          v = (pp > 0. && pt > 0.)
+                  ? -(ptn.px() * therm[i].px() + ptn.py() * therm[i].py() +
+                      ptn.pz() * therm[i].pz()) /
+                        (pp * pt)
+                  : 1.;
+        }
+        if (v < bestv) {
+          bestv = v;
+          best = i;
+        }
+      }
+      partner_totals_.candidates_sum += ncand;
+      if (best < 0) {
+        ++partner_totals_.none_in_cut;
+      } else if (-best - 1 != qrk_close) {
+        ++partner_totals_.changed;
+        qrk_close = -best - 1;
       }
     }
   }

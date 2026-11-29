@@ -952,6 +952,10 @@
        <cluster_mmax>3.8</cluster_mmax>
        <!-- hybrid only, with cluster_step 1: weight of the popped s sbar pair against u ubar and d dbar (1 each); negative = Pythia's StringFlav:probStoUD -->
        <cluster_strange_weight>-1</cluster_strange_weight>
+       <!-- hybrid only, with cluster_step 1: 1 = also singlets of two thermal partons decay as clusters (the behaviour of 46a6d37e); 0 = only singlets of one shower and one thermal parton -->
+       <cluster_thermal_pairs>0</cluster_thermal_pairs>
+       <!-- hybrid only (Hybrid + cluster, phase 2): the thermal parton that repairs the open quark or antiquark end of a non-thermal parton: nearest = the nearest in position and time (as before); min_mass = the smallest pair mass, comoving = the smallest opening angle, both among the thermal partons within thermreco_distmax of the end (else the nearest). Changes the hadrons also with cluster_step 0 -->
+       <cluster_partner>nearest</cluster_partner>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>

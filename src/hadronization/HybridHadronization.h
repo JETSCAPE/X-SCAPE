@@ -81,12 +81,42 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // <cluster_strange_weight>: weight of the popped s sbar pair against u ubar
   // and d dbar (each 1); < 0 (default) = Pythia's StringFlav:probStoUD
   double cluster_strange_weight_ = -1.;
+  // <cluster_thermal_pairs>1: the cluster step also takes singlets of two
+  // thermal partons (the behaviour of 46a6d37e); 0 (default) = only one
+  // shower and one thermal parton
+  bool cluster_thermal_pairs_ = false;
+  // <cluster_partner> (phase 2): which thermal parton repairs the open quark
+  // or antiquark end of a non-thermal parton in findcloserepl. 0 nearest
+  // (default: the nearest in position and time, as before); 1 min_mass: the
+  // smallest pair mass, 2 comoving: the smallest opening angle, both among
+  // the acceptable thermal partons within <thermreco_distmax> of the end
+  // (in findcloserepl's distance); none there: the nearest. If the nearest
+  // candidate is an LBT parton, it stays.
+  int cluster_partner_ = 0;
+  struct PartnerTotals {
+    long calls = 0, changed = 0, none_in_cut = 0, lbt_kept = 0;
+    double candidates_sum = 0.;  // thermal candidates within the cut
+  } partner_totals_;
+  // thermal-parton spectra (debug_cluster_mass >= 1), 50 bins 0..5 GeV:
+  // [0] all sampled, [1] thermal ends of shower-thermal two-parton strings
+  // (positive pass), [2] all thermal partons in plain strings (positive pass);
+  // [k][0] energy, [k][1] pT
+  long thermal_hist_[3][2][50] = {};
+  void fill_thermal_hist(int k, double e, double pt);
+  // positive pass: thermal partons of the plain strings found in HH_thermal
+  // and marked used (they enter the negative pass as holes)
+  long th_in_strings_ = 0, th_used_ = 0, th_unmatched_ = 0, th_in_thth_ = 0,
+       th_used_thth_ = 0;
+  long th_in_strings_att_ = 0, th_used_att_ = 0, th_unmatched_att_ = 0,
+       th_in_thth_att_ = 0, th_used_thth_att_ = 0;
+  long thermal_hist_att_[2][2][50] = {};  // [1], [2] of the attempt
   // first index of the plain strings in HH_pyremn (after the junction
   // systems, whose partons carry mother/daughter links), set by stringprep()
   int pyremn_strings_begin_ = 0;
   // one string of the phase 0 diagnostic
   struct ClusterDiagString {
     double m = 0., emax = 0.;
+    double eth = -1., pth = -1.;  // thermal end of a shower-thermal pair
     int n = 0;
     int end1 = -1, end2 = -1;  // 0 shower, 1 thermal, 2 fake; -1 none (loop)
     int kind = 0;  // 0 open chain q..qbar, 1 closed gluon loop, 2 chain with
@@ -103,7 +133,8 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   struct ClusterTotals {
     long candidates = 0, decayed = 0, above_mmax = 0, below_threshold = 0,
          heavy = 0, hadrons = 0, charge_bad = 0, strange_bad = 0,
-         decayed_shth = 0, decayed_thth = 0;  // by ends: shower-thermal, thermal-thermal
+         decayed_shth = 0, decayed_thth = 0,  // by ends: shower-thermal, thermal-thermal
+         thth_kept = 0;  // thermal-thermal left to Pythia (<cluster_thermal_pairs>0)
     double max_dp = 0.;  // largest |p_partons - p_hadrons| component, GeV
     std::map<int, long> species;  // |id| of the cluster hadrons
   } cluster_totals_, cluster_attempt_;
