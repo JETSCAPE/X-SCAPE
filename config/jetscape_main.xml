@@ -432,6 +432,8 @@
 
     <Lbt>
       <name> Lbt </name>
+      <!-- 1 (default): LBT's partons carry the tags of the colour flow (needed by iColored's colour closure); 0: no tags (col = acol = 0, as before 2026-10-21), e.g. for HybridHadronization as in JETSCAPE -->
+      <colour_tags>1</colour_tags>
       <!--Directory holding the LBT data tables. If omitted (recommended), it is
           resolved from the LBT_TABLES_PATH env var, else
           $XSCAPE_DATA_DIR/LBT-tables, else ./LBT-tables. Add an explicit path

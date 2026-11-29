@@ -305,6 +305,16 @@ void LBT::InitTask() {
   Q00 = GetXMLElementDouble({"Eloss", "Lbt", "Q0"});
   fixAlphas = GetXMLElementDouble({"Eloss", "Lbt", "alphas"});
   hydro_Tc = GetXMLElementDouble({"Eloss", "Lbt", "hydro_Tc"});
+  {
+    tinyxml2::XMLElement *ct =
+        GetXMLElement({"Eloss", "Lbt", "colour_tags"}, false);
+    colour_tags_ =
+        ct == nullptr ||
+        GetXMLElementInt({"Eloss", "Lbt", "colour_tags"}, false) == 1;
+    if (!colour_tags_)
+      JSINFO << "LBT: no colour tags on its partons (<colour_tags> 0, as "
+                "before the colour flow)";
+  }
   tStart = GetXMLElementDouble({"Eloss", "tStart"});
   ModificationFactor = GetXMLElementDouble({"Eloss", "ModificationFactor"});
   ModificationCorr = 1.0;
@@ -618,8 +628,10 @@ void LBT::DoEnergyLoss(double deltaT, double time, double Q2,
         pOut.push_back(Parton(0, KATT1[j], out_stat, tempP, tempX));
         // remember to put Tint_lrf infomation back to JETSCAPE
         pOut.back().set_user_info(new LBTUserInfo(Tint_lrf[j]));
-        pOut.back().set_color(COL[j]);
-        pOut.back().set_anti_color(ACOL[j]);
+        if (colour_tags_) {
+          pOut.back().set_color(COL[j]);
+          pOut.back().set_anti_color(ACOL[j]);
+        }
         pOut.back().set_max_color(std::max(pIn[i].max_color(), MaxColor));
 
         int iout = pOut.size() - 1;
@@ -645,8 +657,10 @@ void LBT::DoEnergyLoss(double deltaT, double time, double Q2,
         //	      pOut.push_back(Parton(0,21,0,newPt,pIn[i].eta(),pIn[i].phi(),newPt));
         pOut.push_back(Parton(0, KATT10[j], -1, tempP, tempX));
         pOut.back().set_user_info(new LBTUserInfo(0.0));
-        pOut.back().set_color(COL0[j]);
-        pOut.back().set_anti_color(ACOL0[j]);
+        if (colour_tags_) {
+          pOut.back().set_color(COL0[j]);
+          pOut.back().set_anti_color(ACOL0[j]);
+        }
         pOut.back().set_max_color(std::max(pIn[i].max_color(), MaxColor));
 
         int iout = pOut.size() - 1;
@@ -684,8 +698,10 @@ void LBT::DoEnergyLoss(double deltaT, double time, double Q2,
         //	      pOut.push_back(Parton(0,21,0,newPt,pIn[i].eta(),pIn[i].phi(),newPt));
         pOut.push_back(Parton(0, KATT10[j], -1, tempP, tempX));
         pOut.back().set_user_info(new LBTUserInfo(0.0));
-        pOut.back().set_color(COL0[j]);
-        pOut.back().set_anti_color(ACOL0[j]);
+        if (colour_tags_) {
+          pOut.back().set_color(COL0[j]);
+          pOut.back().set_anti_color(ACOL0[j]);
+        }
         pOut.back().set_max_color(std::max(pIn[i].max_color(), MaxColor));
 
         int iout = pOut.size() - 1;
