@@ -944,6 +944,14 @@
        <scale_negative_hadrons>1</scale_negative_hadrons>
        <!-- hybrid only, diagnostic: > 0 = print every Pythia hadron above this pT (GeV) at |eta| < 1 with the input partons of its string, both passes (lines HybridStringDebug); 0 = off -->
        <debug_string_pt>0</debug_string_pt>
+       <!-- hybrid only, diagnostic (Hybrid + cluster, phase 0): 1 = invariant mass, parton count and end types (shower, thermal, fake) of every string handed to Pythia after the string repair, summarised in the run summary; 2 = also one line per string (HybridClusterMass); 0 = off. No hadron changes -->
+       <debug_cluster_mass>0</debug_cluster_mass>
+       <!-- hybrid only (Hybrid + cluster, phase 1): 1 = a colour singlet of one light quark and one light antiquark after the string repair, at least one of them thermal, no fake parton, with mass below cluster_mmax decays isotropically to two mesons (chosen by (2J+1) x two-body momentum, the mesons recombination makes up to reco_Mlevelmax) with exact four-momentum, instead of going to Pythia; positive pass only; status +-832. 0 = off -->
+       <cluster_step>0</cluster_step>
+       <!-- hybrid only, with cluster_step 1: the cluster mass threshold (GeV) -->
+       <cluster_mmax>3.8</cluster_mmax>
+       <!-- hybrid only, with cluster_step 1: weight of the popped s sbar pair against u ubar and d dbar (1 each); negative = Pythia's StringFlav:probStoUD -->
+       <cluster_strange_weight>-1</cluster_strange_weight>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>

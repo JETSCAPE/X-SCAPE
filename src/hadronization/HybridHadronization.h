@@ -22,6 +22,7 @@
 #include "Pythia8/Pythia.h"
 
 #include <cmath>
+#include <map>
 #include <random>
 #include <vector>
 
@@ -63,6 +64,58 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // 0, default: off)
   double debug_string_pt_ = 0.;
   bool in_negative_pass_ = false;
+
+  // ---- Hybrid + cluster (branch hybrid_cluster_hadro) ----
+  // <debug_cluster_mass> (diagnostic, no hadron changes): 1 = the strings
+  // handed to Pythia after stringprep() (invariant mass, parton count, end
+  // types, hardest parton) summarised in the run summary; 2 = also one line
+  // per string (HybridClusterMass); 0 = off (default)
+  int debug_cluster_mass_ = 0;
+  // <cluster_step>1: a colour singlet of one light quark and one light
+  // antiquark after the string repair, at least one of them thermal, no fake
+  // parton, with mass below <cluster_mmax> (GeV) decays to two mesons with
+  // exact four-momentum instead of going to Pythia (positive pass only).
+  // 0 = off (default)
+  bool cluster_step_ = false;
+  double cluster_mmax_ = 3.8;
+  // <cluster_strange_weight>: weight of the popped s sbar pair against u ubar
+  // and d dbar (each 1); < 0 (default) = Pythia's StringFlav:probStoUD
+  double cluster_strange_weight_ = -1.;
+  // first index of the plain strings in HH_pyremn (after the junction
+  // systems, whose partons carry mother/daughter links), set by stringprep()
+  int pyremn_strings_begin_ = 0;
+  // one string of the phase 0 diagnostic
+  struct ClusterDiagString {
+    double m = 0., emax = 0.;
+    int n = 0;
+    int end1 = -1, end2 = -1;  // 0 shower, 1 thermal, 2 fake; -1 none (loop)
+    int kind = 0;  // 0 open chain q..qbar, 1 closed gluon loop, 2 chain with
+                   // a tag that leaves the plain strings (junction/broken)
+  };
+  std::vector<ClusterDiagString> cluster_diag_attempt_;  // this attempt's
+  long cluster_diag_junc_systems_attempt_ = 0, cluster_diag_junc_partons_attempt_ = 0;
+  std::vector<ClusterDiagString> cluster_diag_all_[2];  // [0] +, [1] - pass
+  long cluster_diag_junc_systems_[2] = {0, 0}, cluster_diag_junc_partons_[2] = {0, 0};
+  void diagnose_strings();
+  void commit_string_diagnostic(bool positive_pass);
+  void print_string_diagnostic();
+  // phase 1: the cluster decay and its run totals (all samples)
+  struct ClusterTotals {
+    long candidates = 0, decayed = 0, above_mmax = 0, below_threshold = 0,
+         heavy = 0, hadrons = 0, charge_bad = 0, strange_bad = 0,
+         decayed_shth = 0, decayed_thth = 0;  // by ends: shower-thermal, thermal-thermal
+    double max_dp = 0.;  // largest |p_partons - p_hadrons| component, GeV
+    std::map<int, long> species;  // |id| of the cluster hadrons
+  } cluster_totals_, cluster_attempt_;
+  struct ClusterMeson {
+    int id;
+    double m, w;  // PDG mass, (2J+1) x flavour-mixing weight
+  };
+  // mesons of flavour content (quark a, antiquark b), a, b = 1..3
+  std::vector<ClusterMeson> cluster_mesons_[4][4];
+  bool cluster_table_built_ = false;
+  void build_cluster_meson_table();
+  void cluster_decay();
   // the run's totals, printed by FinishTask
   struct HybridTotals {
     long events = 0, failed = 0, failed_neg = 0, retries = 0, fakes = 0,
@@ -340,7 +393,7 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   class HHhadron : public Hadron {
    protected:
     bool is_excited_, is_shsh_, is_shth_, is_thth_, is_recohad_, is_strhad_,
-        is_final_;
+        is_final_, is_cluster_ = false;
     // id: particle id, ?orig: particle origin(sh-sh, sh-th, th-th, recombined,
     // stringfragmented...), par_str: parent string number, parh: parent hadron
     // (decayed), status: status of particle (final, used, decayed, etc...)
@@ -409,6 +462,7 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
     bool is_recohad() { return is_recohad_; }
     bool is_strhad() { return is_strhad_; }
     bool is_final() { return is_final_; }
+    bool is_cluster() { return is_cluster_; }  // from the cluster step
     int orig() { return orig_; }
     int parstr() { return parstr_; }
     int parh() { return parh_; }
@@ -437,6 +491,7 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
     void is_recohad(bool val) { is_recohad_ = val; }
     void is_strhad(bool val) { is_strhad_ = val; }
     void is_final(bool val) { is_final_ = val; }
+    void is_cluster(bool val) { is_cluster_ = val; }
     void orig(int val) { orig_ = val; }
     void parstr(int val) { parstr_ = val; }
     void parh(int val) { parh_ = val; }

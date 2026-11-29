@@ -39,6 +39,7 @@
 #include <random>
 #include <algorithm>
 #include <limits>
+#include <unordered_map>
 //#include <cmath>
 
 using namespace Jetscape;
@@ -278,6 +279,30 @@ void HybridHadronization::InitTask() {
            << ", negative hadrons "
            << (scale_negative_hadrons_ ? "scaled to the energy balance"
                                        : "not scaled");
+
+    // Hybrid + cluster: phase 0 diagnostic and phase 1 cluster step (all off
+    // by default; off leaves the hadrons as before)
+    if (GetXMLElement({"JetHadronization", "debug_cluster_mass"}, false))
+      debug_cluster_mass_ =
+          GetXMLElementInt({"JetHadronization", "debug_cluster_mass"}, false);
+    if (GetXMLElement({"JetHadronization", "cluster_step"}, false))
+      cluster_step_ =
+          GetXMLElementInt({"JetHadronization", "cluster_step"}, false) == 1;
+    if (tinyxml2::XMLElement* e =
+            GetXMLElement({"JetHadronization", "cluster_mmax"}, false))
+      e->QueryDoubleText(&cluster_mmax_);
+    if (tinyxml2::XMLElement* e =
+            GetXMLElement({"JetHadronization", "cluster_strange_weight"}, false))
+      e->QueryDoubleText(&cluster_strange_weight_);
+    if (debug_cluster_mass_ > 0)
+      JSINFO << "HybridHadronization: string-mass diagnostic on (level "
+             << debug_cluster_mass_ << (debug_cluster_mass_ > 1
+                                            ? ", lines HybridClusterMass)"
+                                            : ")");
+    if (cluster_step_)
+      JSINFO << "HybridHadronization: cluster step on: light q-qbar singlets "
+                "with a thermal end below "
+             << cluster_mmax_ << " GeV decay to two mesons (status +-832)";
 
     if (maxM_level > 4) {
       maxM_level = 4;
@@ -1287,6 +1312,7 @@ void HybridHadronization::DoHadronization(
       // need to be += 1) AFTER this function (either here, or in invoke_py)
       // when recursive 'workaround' for large strings is properly
       // handled/removed, then can put this reindexing inside the function
+      pyremn_strings_begin_ = 0;
       if (HH_remnants.num()) {
         bool cut = (attempt_num > -1) ? true : false;
         stringprep(HH_remnants, HH_pyremn, cut);
@@ -1314,6 +1340,17 @@ void HybridHadronization::DoHadronization(
             HH_pyremn[ipart].pz(0.);
           }
         }
+      }
+
+      // Hybrid + cluster. Phase 0: the strings as Pythia would get them (read
+      // only). Phase 1: light q-qbar singlets with a thermal end decay to two
+      // mesons and leave HH_pyremn (positive pass)
+      if (debug_cluster_mass_ > 0) {
+        diagnose_strings();
+      }
+      cluster_attempt_ = ClusterTotals();
+      if (cluster_step_ && pos_ptn == 1) {
+        cluster_decay();
       }
 
       // running remaining partons through PYTHIA8 string fragmentation
@@ -1373,6 +1410,29 @@ void HybridHadronization::DoHadronization(
     if (attempt_num > 1) {
       totals_.retries += attempt_num - 1;
     }
+    // Hybrid + cluster: the successful attempt's strings and clusters
+    if (run_successfully) {
+      if (debug_cluster_mass_ > 0) {
+        commit_string_diagnostic(pos_ptn == 1);
+      }
+      if (cluster_step_ && pos_ptn == 1) {
+        ClusterTotals& c = cluster_totals_;
+        const ClusterTotals& a = cluster_attempt_;
+        c.candidates += a.candidates;
+        c.decayed += a.decayed;
+        c.decayed_shth += a.decayed_shth;
+        c.decayed_thth += a.decayed_thth;
+        c.above_mmax += a.above_mmax;
+        c.below_threshold += a.below_threshold;
+        c.heavy += a.heavy;
+        c.hadrons += a.hadrons;
+        c.charge_bad += a.charge_bad;
+        c.strange_bad += a.strange_bad;
+        c.max_dp = std::max(c.max_dp, a.max_dp);
+        for (const auto& s : a.species)
+          c.species[s.first] += s.second;
+      }
+    }
     if (pos_ptn == 1) {  // fakes of the positive pass (all its attempts); the
                          // first four of an event get pz = +-eCM/6
       totals_.fakes_pos += number_p_fake;
@@ -1415,7 +1475,10 @@ void HybridHadronization::DoHadronization(
         // setting status flag => xy -> x=1 reco, x=2 frag; y=1 sh-sh, y=2
         // sh-th; neg sign means negative hadron
         // all colorless particles get fragmentation status labels
-        int stat = (HH_hadrons[iHad].is_recohad()) ? 810 : 820;
+        // x=3: the cluster step (<cluster_step>), always with a thermal parton
+        int stat = (HH_hadrons[iHad].is_cluster())  ? 830
+                   : (HH_hadrons[iHad].is_recohad()) ? 810
+                                                     : 820;
         stat += (HH_hadrons[iHad].is_shth()) ? 2 : 1;
         stat *= (pos_ptn == 0) ? -1 : 1;
         int lab = (pos_ptn == 0) ? -1 : 1;
@@ -1551,6 +1614,484 @@ void HybridHadronization::FinishTask() {
          << (t.neg_scale_n ? t.neg_scale_min : 0.) << ", max "
          << t.neg_scale_max << ", above 1.2 in " << t.neg_scale_above
          << "; none (factor < 0) in " << t.neg_scale_skipped;
+  if (debug_cluster_mass_ > 0) {
+    print_string_diagnostic();
+  }
+  if (cluster_step_) {
+    const ClusterTotals& c = cluster_totals_;
+    JSINFO << "HybridHadronization: cluster step (all samples, mmax "
+           << cluster_mmax_ << " GeV, strange weight "
+           << cluster_strange_weight_ << "): candidates " << c.candidates
+           << " (light q-qbar singlets with a thermal end), decayed "
+           << c.decayed << " (" << c.decayed / n << " per event; shower-thermal "
+           << c.decayed_shth << ", thermal-thermal " << c.decayed_thth
+           << "), above mmax "
+           << c.above_mmax << ", below the two-meson threshold "
+           << c.below_threshold << ", heavy flavour " << c.heavy;
+    std::ostringstream sp;
+    std::vector<std::pair<long, int>> by_n;
+    for (const auto& s : c.species)
+      by_n.push_back({s.second, s.first});
+    std::sort(by_n.rbegin(), by_n.rend());
+    for (size_t i = 0; i < by_n.size() && i < 12; ++i)
+      sp << " " << by_n[i].second << ":" << by_n[i].first;
+    JSINFO << "HybridHadronization:   cluster hadrons " << c.hadrons
+           << " (before decays; |id|:count" << sp.str()
+           << "); checks per cluster: largest |p_partons - p_hadrons| "
+           << c.max_dp << " GeV, charge mismatches " << c.charge_bad
+           << ", strangeness mismatches " << c.strange_bad;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hybrid + cluster, phase 0: the strings handed to Pythia (read only)
+// ---------------------------------------------------------------------------
+void HybridHadronization::diagnose_strings() {
+  cluster_diag_attempt_.clear();
+  cluster_diag_junc_systems_attempt_ = 0;
+  cluster_diag_junc_partons_attempt_ = 0;
+  const int nrem = HH_pyremn.num();
+  const int b = std::min(std::max(pyremn_strings_begin_, 0), nrem);
+  // the junction systems before the plain strings: their fake baryons
+  // (junctions) and the entries in total
+  for (int i = 0; i < b; ++i) {
+    HHparton& p = HH_pyremn[i];
+    if (std::abs(p.id()) > 1112 && p.PY_tag1() != 0 && p.PY_tag2() != 0 &&
+        p.PY_tag3() != 0)
+      ++cluster_diag_junc_systems_attempt_;
+    else
+      ++cluster_diag_junc_partons_attempt_;
+  }
+  auto endtype = [&](int i) {
+    HHparton& p = HH_pyremn[i];
+    return p.is_fakeparton() ? 2 : (p.is_thermal() ? 1 : 0);
+  };
+  std::unordered_map<int, int> at_acol;  // anticolour tag -> index
+  for (int i = nrem - 1; i >= b; --i)
+    if (HH_pyremn[i].acol() > 0)
+      at_acol[HH_pyremn[i].acol()] = i;
+  std::vector<char> seen(nrem, 0);
+  auto finish = [&](const std::vector<int>& idx, int kind, int e1, int e2) {
+    ClusterDiagString s;
+    double E = 0., px = 0., py = 0., pz = 0.;
+    for (int i : idx) {
+      E += HH_pyremn[i].e();
+      px += HH_pyremn[i].px();
+      py += HH_pyremn[i].py();
+      pz += HH_pyremn[i].pz();
+      s.emax = std::max(s.emax, HH_pyremn[i].e());
+    }
+    s.m = std::sqrt(std::max(0., E * E - px * px - py * py - pz * pz));
+    s.n = int(idx.size());
+    s.kind = kind;
+    s.end1 = e1;
+    s.end2 = e2;
+    cluster_diag_attempt_.push_back(s);
+  };
+  // follows the colour line from start; returns the kind (0 ends on a parton
+  // without colour, 1 back at start, 2 leaves the plain strings)
+  auto follow = [&](int start, std::vector<int>& idx) {
+    int cur = start;
+    idx.push_back(cur);
+    seen[cur] = 1;
+    while (true) {
+      const int tag = HH_pyremn[cur].col();
+      if (tag <= 0)
+        return 0;
+      auto it = at_acol.find(tag);
+      if (it == at_acol.end())
+        return 2;
+      if (it->second == start)
+        return 1;
+      if (seen[it->second])
+        return 2;
+      cur = it->second;
+      idx.push_back(cur);
+      seen[cur] = 1;
+    }
+  };
+  // open strings from their colour end (quark or antidiquark)
+  for (int i = b; i < nrem; ++i) {
+    HHparton& p = HH_pyremn[i];
+    if (seen[i] || p.col() <= 0 || p.acol() != 0)
+      continue;
+    std::vector<int> idx;
+    int kind = follow(i, idx);
+    finish(idx, kind, endtype(idx.front()),
+           kind == 0 ? endtype(idx.back()) : -1);
+  }
+  // closed gluon loops
+  for (int i = b; i < nrem; ++i) {
+    HHparton& p = HH_pyremn[i];
+    if (seen[i] || p.col() <= 0 || p.acol() <= 0)
+      continue;
+    std::vector<int> idx;
+    int kind = follow(i, idx);
+    finish(idx, kind == 1 ? 1 : 2, -1, -1);
+  }
+  // left over: lines from the junction systems end here
+  for (int i = b; i < nrem; ++i) {
+    if (seen[i])
+      continue;
+    seen[i] = 1;
+    finish({i}, 2, endtype(i), -1);
+  }
+}
+
+void HybridHadronization::commit_string_diagnostic(bool positive_pass) {
+  const int k = positive_pass ? 0 : 1;
+  cluster_diag_junc_systems_[k] += cluster_diag_junc_systems_attempt_;
+  cluster_diag_junc_partons_[k] += cluster_diag_junc_partons_attempt_;
+  static const char* et = "stf";
+  for (const auto& s : cluster_diag_attempt_) {
+    cluster_diag_all_[k].push_back(s);
+    if (debug_cluster_mass_ > 1) {
+      JSINFO << "HybridClusterMass ev " << GetCurrentEvent() << " sample "
+             << sample_ << " pass " << (positive_pass ? "+" : "-") << " kind "
+             << s.kind << " n " << s.n << " m " << s.m << " emax " << s.emax
+             << " ends " << (s.end1 >= 0 ? et[s.end1] : '-')
+             << (s.end2 >= 0 ? et[s.end2] : '-');
+    }
+  }
+  cluster_diag_attempt_.clear();
+}
+
+void HybridHadronization::print_string_diagnostic() {
+  auto median = [](std::vector<double> v) {
+    if (v.empty())
+      return 0.;
+    std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+    return v[v.size() / 2];
+  };
+  auto frac = [](const std::vector<double>& v, double x) {
+    if (v.empty())
+      return 0.;
+    long c = 0;
+    for (double m : v)
+      c += (m < x);
+    return double(c) / double(v.size());
+  };
+  for (int k = 0; k < 2; ++k) {
+    const auto& all = cluster_diag_all_[k];
+    const char* pass = k == 0 ? "+" : "-";
+    long n2 = 0, nchain = 0, nloop = 0, nleave = 0;
+    // two-parton strings by ends: sh-sh, sh-th, th-th, with a fake
+    std::vector<double> m2[4], m_chain;
+    // sh-th two-parton strings by the hardest parton's energy
+    const double ebin[5] = {0., 5., 10., 20., 1e30};
+    std::vector<double> m_shth_e[4];
+    for (const auto& s : all) {
+      if (s.kind == 1) {
+        ++nloop;
+        continue;
+      }
+      if (s.kind == 2) {
+        ++nleave;
+        continue;
+      }
+      if (s.n == 2) {
+        ++n2;
+        int c;
+        if (s.end1 == 2 || s.end2 == 2)
+          c = 3;
+        else
+          c = s.end1 + s.end2;  // 0 sh-sh, 1 sh-th, 2 th-th
+        m2[c].push_back(s.m);
+        if (c == 1)
+          for (int e = 0; e < 4; ++e)
+            if (s.emax >= ebin[e] && s.emax < ebin[e + 1])
+              m_shth_e[e].push_back(s.m);
+      } else {
+        ++nchain;
+        m_chain.push_back(s.m);
+      }
+    }
+    JSINFO << "HybridHadronization: string masses (" << pass << " pass): "
+           << all.size() << " plain strings: two-parton " << n2
+           << ", longer chains " << nchain << " (median mass "
+           << median(m_chain) << " GeV), gluon loops " << nloop
+           << ", lines into junction systems " << nleave << "; junctions "
+           << cluster_diag_junc_systems_[k] << " with "
+           << cluster_diag_junc_partons_[k] << " partons";
+    static const char* lab[4] = {"sh-sh", "sh-th", "th-th", "fake"};
+    for (int c = 0; c < 4; ++c) {
+      const auto& v = m2[c];
+      JSINFO << "HybridHadronization:   two-parton " << lab[c] << ": "
+             << v.size() << ", m < 2 / 3.8 / 4 / 6 GeV: " << frac(v, 2.) << " / "
+             << frac(v, 3.8) << " / " << frac(v, 4.) << " / " << frac(v, 6.)
+             << ", median " << median(v) << " GeV";
+    }
+    std::ostringstream eb;
+    for (int e = 0; e < 4; ++e)
+      eb << " [" << ebin[e] << "," << (e < 3 ? std::to_string(int(ebin[e + 1])) : "inf")
+         << "): " << m_shth_e[e].size() << " median " << median(m_shth_e[e])
+         << " m<3.8 " << frac(m_shth_e[e], 3.8) << ";";
+    JSINFO << "HybridHadronization:   two-parton sh-th by hardest parton E (GeV):"
+           << eb.str();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hybrid + cluster, phase 1: the cluster decay
+// ---------------------------------------------------------------------------
+// The mesons recombination can make (set_meson_id's quantum numbers and its
+// flavour weights of the neutral states), up to <reco_Mlevelmax>; Goldstone
+// bosons are allowed. Weight: (2J+1) x the flavour-mixing weight.
+void HybridHadronization::build_cluster_meson_table() {
+  if (cluster_strange_weight_ < 0.)
+    cluster_strange_weight_ = pythia.settings.parm("StringFlav:probStoUD");
+  const int lmax = std::max(0, int(maxM_level));
+  for (int a = 1; a <= 3; ++a) {
+    for (int b = 1; b <= 3; ++b) {
+      auto& list = cluster_mesons_[a][b];
+      list.clear();
+      for (int k = 0; 2 * k <= lmax; ++k) {
+        for (int l = 0; l + 2 * k <= lmax; ++l) {
+          for (int S = 0; S <= 1; ++S) {
+            std::vector<int> Js;
+            if (S == 0)
+              Js = {l};
+            else if (l == 0)
+              Js = {1};
+            else
+              Js = {l - 1, l, l + 1};
+            for (int J : Js) {
+              int d5 = 0;  // as in set_meson_id
+              if (l > 0 && S == 0)
+                d5 = 10000;
+              else if (l > 0 && S == 1 && l == J)
+                d5 = 20000;
+              else if (l > 1 && S == 1 && l == J + 1)
+                d5 = 30000;
+              else if (l == 1 && S == 1 && l == J + 1)
+                d5 = 10000;
+              const int d1 = (J < 5) ? 2 * J + 1 : 8;
+              // flavour part: (base, weight, sign)
+              std::vector<std::pair<int, double>> fl;
+              int sign = 1;
+              if (a == b) {
+                if (a < 3) {
+                  if (S == 1)
+                    fl = {{110, 0.5}, {220, 0.5}};
+                  else
+                    fl = {{110, 0.5}, {220, 1. / 6.}, {330, 1. / 3.}};
+                } else {
+                  if (S == 1)
+                    fl = {{330, 1.}};
+                  else
+                    fl = {{330, 1. / 3.}, {220, 2. / 3.}};
+                }
+              } else {
+                // quark a, antiquark b: set_meson_id's sign convention
+                int id0 = (a > b) ? a : -b;  // the heavier flavour, signed
+                fl = {{100 * std::max(a, b) + 10 * std::min(a, b), 1.}};
+                if (id0 % 2 == 0)
+                  sign = (id0 > 0) ? 1 : -1;
+                else
+                  sign = (id0 > 0) ? -1 : 1;
+              }
+              for (const auto& f : fl) {
+                const int id = sign * (f.first + d1 + d5 + k * 100000);
+                if (!pythia.particleData.isParticle(id))
+                  continue;
+                const double m = pythia.particleData.m0(id);
+                if (m <= 0.)
+                  continue;
+                list.push_back({id, m, f.second * double(2 * J + 1)});
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  cluster_table_built_ = true;
+  std::ostringstream os;
+  for (const auto& h : cluster_mesons_[2][1])
+    os << " " << h.id;
+  JSINFO << "HybridHadronization: cluster meson table up to level " << lmax
+         << ", strange weight " << cluster_strange_weight_ << "; u dbar:"
+         << os.str();
+}
+
+// net strangeness of a meson from its PDG code (quark content read from the
+// digits; independent of how the decay chose the code)
+static int meson_strangeness(int id) {
+  const int a = std::abs(id);
+  const int n2 = (a / 100) % 10, n3 = (a / 10) % 10;
+  if (n2 == n3)
+    return 0;
+  // positive code: an up-type n2 is the quark, a down-type n2 the antiquark
+  int q = (n2 % 2 == 0) ? n2 : n3, qbar = (n2 % 2 == 0) ? n3 : n2;
+  if (id < 0)
+    std::swap(q, qbar);
+  return -((q == 3) - (qbar == 3));
+}
+
+void HybridHadronization::cluster_decay() {
+  if (!cluster_table_built_)
+    build_cluster_meson_table();
+  const int nrem = HH_pyremn.num();
+  const int b = std::min(std::max(pyremn_strings_begin_, 0), nrem);
+  if (nrem - b < 2)
+    return;
+  // uses of every colour tag in the whole list (junction legs included)
+  std::unordered_map<int, int> uses;
+  for (int i = 0; i < nrem; ++i) {
+    HHparton& p = HH_pyremn[i];
+    if (p.col() > 0)
+      ++uses[p.col()];
+    if (p.acol() > 0)
+      ++uses[p.acol()];
+    if (std::abs(p.id()) > 1112) {
+      for (int t : {p.PY_tag1(), p.PY_tag2(), p.PY_tag3()})
+        if (t > 0)
+          ++uses[t];
+    }
+  }
+  std::unordered_map<int, int> at_acol;
+  for (int i = b; i < nrem; ++i)
+    if (HH_pyremn[i].acol() > 0)
+      at_acol[HH_pyremn[i].acol()] = i;
+  auto plain = [](HHparton& p) {
+    return p.PY_par1() == -1 && p.PY_par2() == -1 && p.PY_dau1() == -1 &&
+           p.PY_dau2() == -1 && p.PY_stat() > 0 && p.PY_origid() == 0 &&
+           !p.is_fakeparton();
+  };
+  std::vector<int> drop;
+  for (int i = b; i < nrem; ++i) {
+    HHparton& q = HH_pyremn[i];
+    if (q.id() < 1 || q.id() > 6 || q.col() <= 0 || q.acol() != 0)
+      continue;
+    const int c = q.col();
+    if (uses[c] != 2)
+      continue;
+    auto it = at_acol.find(c);
+    if (it == at_acol.end())
+      continue;
+    const int j = it->second;
+    HHparton& qb = HH_pyremn[j];
+    if (qb.id() > -1 || qb.id() < -6 || qb.col() != 0)
+      continue;
+    if (!plain(q) || !plain(qb))
+      continue;
+    if (!q.is_thermal() && !qb.is_thermal())
+      continue;
+    ++cluster_attempt_.candidates;
+    if (q.id() > 3 || -qb.id() > 3) {
+      ++cluster_attempt_.heavy;
+      continue;
+    }
+    const double E = q.e() + qb.e(), Px = q.px() + qb.px(),
+                 Py = q.py() + qb.py(), Pz = q.pz() + qb.pz();
+    const double M = std::sqrt(std::max(0., E * E - Px * Px - Py * Py - Pz * Pz));
+    if (M >= cluster_mmax_) {
+      ++cluster_attempt_.above_mmax;
+      continue;
+    }
+    auto pstar = [](double M, double m1, double m2) {
+      const double s1 = M * M - (m1 + m2) * (m1 + m2),
+                   s2 = M * M - (m1 - m2) * (m1 - m2);
+      return (s1 > 0. && s2 > 0.) ? std::sqrt(s1 * s2) / (2. * M) : 0.;
+    };
+    // channels: popped flavour f; hadron 1 = (q, fbar), hadron 2 = (f, qbbar)
+    struct Ch {
+      int id1, id2;
+      double m1, m2, w;
+    };
+    std::vector<Ch> chans;
+    double wsum = 0.;
+    const int fa = q.id(), fb = -qb.id();
+    for (int f = 1; f <= 3; ++f) {
+      const double pw = (f == 3) ? cluster_strange_weight_ : 1.;
+      if (pw <= 0.)
+        continue;
+      for (const auto& h1 : cluster_mesons_[fa][f]) {
+        for (const auto& h2 : cluster_mesons_[f][fb]) {
+          if (h1.m + h2.m >= M)
+            continue;
+          const double w = pw * h1.w * h2.w * pstar(M, h1.m, h2.m);
+          if (w <= 0.)
+            continue;
+          chans.push_back({h1.id, h2.id, h1.m, h2.m, w});
+          wsum += w;
+        }
+      }
+    }
+    if (wsum <= 0.) {
+      ++cluster_attempt_.below_threshold;
+      continue;
+    }
+    double r = ran() * wsum;
+    size_t ic = 0;
+    while (ic + 1 < chans.size() && r > chans[ic].w) {
+      r -= chans[ic].w;
+      ++ic;
+    }
+    const Ch& ch = chans[ic];
+    // isotropic two-body decay in the cluster rest frame, boosted to the lab
+    const double ps = pstar(M, ch.m1, ch.m2);
+    const double cth = 2. * ran() - 1., phi = 2. * pi * ran();
+    const double sth = std::sqrt(std::max(0., 1. - cth * cth));
+    double p1[3] = {ps * sth * std::cos(phi), ps * sth * std::sin(phi), ps * cth};
+    const double E1r = std::sqrt(ps * ps + ch.m1 * ch.m1);
+    const double bx = Px / E, by = Py / E, bz = Pz / E, gam = E / M;
+    const double bp = bx * p1[0] + by * p1[1] + bz * p1[2];
+    const double fac = gam * gam / (gam + 1.) * bp + gam * E1r;
+    const double E1 = gam * (E1r + bp);
+    const double q1[3] = {p1[0] + bx * fac, p1[1] + by * fac, p1[2] + bz * fac};
+    // hadron 2 takes the rest: exact four-momentum
+    const double E2 = E - E1;
+    const double q2[3] = {Px - q1[0], Py - q1[1], Pz - q1[2]};
+    const double pos[4] = {0.5 * (q.x() + qb.x()), 0.5 * (q.y() + qb.y()),
+                           0.5 * (q.z() + qb.z()), 0.5 * (q.x_t() + qb.x_t())};
+    const int ids[2] = {ch.id1, ch.id2};
+    const double ms[2] = {ch.m1, ch.m2};
+    const double es[2] = {E1, E2};
+    const double* ps3[2] = {q1, q2};
+    for (int h = 0; h < 2; ++h) {
+      HHhadron had;
+      had.is_final(true);
+      had.is_cluster(true);
+      had.is_shth(true);
+      had.id(ids[h]);
+      had.mass(ms[h]);
+      had.P(FourVector(ps3[h][0], ps3[h][1], ps3[h][2], es[h]));
+      had.pos(FourVector(pos[0], pos[1], pos[2], pos[3]));
+      had.add_par(i);
+      had.add_par(j);
+      HH_hadrons.add(had);
+      ++cluster_attempt_.species[std::abs(ids[h])];
+    }
+    // checks against the two partons
+    const double dp = std::max(
+        {std::abs(E - (E1 + E2)), std::abs(Px - (q1[0] + q2[0])),
+         std::abs(Py - (q1[1] + q2[1])), std::abs(Pz - (q1[2] + q2[2])),
+         std::abs(E2 - std::sqrt(q2[0] * q2[0] + q2[1] * q2[1] +
+                                 q2[2] * q2[2] + ch.m2 * ch.m2))});
+    cluster_attempt_.max_dp = std::max(cluster_attempt_.max_dp, dp);
+    const int qch = pythia.particleData.chargeType(q.id()) +
+                    pythia.particleData.chargeType(qb.id());
+    const int hch = pythia.particleData.chargeType(ch.id1) +
+                    pythia.particleData.chargeType(ch.id2);
+    if (qch != hch)
+      ++cluster_attempt_.charge_bad;
+    const int qs = -((q.id() == 3) - (qb.id() == -3));
+    if (qs != meson_strangeness(ch.id1) + meson_strangeness(ch.id2))
+      ++cluster_attempt_.strange_bad;
+    ++cluster_attempt_.decayed;
+    if (q.is_thermal() && qb.is_thermal())
+      ++cluster_attempt_.decayed_thth;
+    else
+      ++cluster_attempt_.decayed_shth;
+    cluster_attempt_.hadrons += 2;
+    drop.push_back(i);
+    drop.push_back(j);
+  }
+  // the decayed partons leave the Pythia list (plain strings: no index links)
+  std::sort(drop.rbegin(), drop.rend());
+  for (int i : drop)
+    HH_pyremn.remove(i);
 }
 
 // scale the negative hadron energies/momenta such that the energy is
@@ -9675,6 +10216,9 @@ void HybridHadronization::stringprep(parton_collection& SP_remnants,
   temp.at(fincheck).x_t()<<endl;
   }*/
 
+  // the plain strings (finalstring) come last, after the junction systems
+  pyremn_strings_begin_ =
+      SP_prepremn.num() + int(WaitingLineforPY.size() - finalstring.size());
   for (int ifin = 0; ifin < WaitingLineforPY.size(); ifin++) {
     SP_prepremn.add(WaitingLineforPY[ifin]);
   }
@@ -9744,6 +10288,7 @@ bool HybridHadronization::invoke_py() {
     bool case4 = true;
     bool case5 = true;
     bool case6 = true;
+    bool case7 = true;  // the cluster step's hadrons
     for (int i = 0; i < HH_pyremn.num(); ++i) {
       // code part to hadronize junctions and dijunctions separately
       // if fake pythia baryon (=junction or anti-junction) increment by one
@@ -9913,7 +10458,8 @@ bool HybridHadronization::invoke_py() {
       eve_to_had.clear();
 
       for (int i = 0; i < HH_hadrons.num(); ++i) {
-        if (HH_hadrons[i].is_final() && !HH_hadrons[i].is_recohad()) {
+        if (HH_hadrons[i].is_final() && !HH_hadrons[i].is_recohad() &&
+            !HH_hadrons[i].is_cluster()) {
           // to make sure mass is set appropriately
           double massnow = HH_hadrons[i].e() * HH_hadrons[i].e() -
                            (HH_hadrons[i].px() * HH_hadrons[i].px() +
@@ -9933,9 +10479,54 @@ bool HybridHadronization::invoke_py() {
                                        case6, false, false);
       event.reset();
       eve_to_had.clear();
+
+      // the cluster step's hadrons (<cluster_step>), decayed on their own so
+      // their origin is kept; Pythia is called only if there are any. Their
+      // decay products get the cluster's space-time point
+      std::vector<int> cl_idx;
+      for (int i = 0; i < HH_hadrons.num(); ++i) {
+        if (HH_hadrons[i].is_final() && HH_hadrons[i].is_cluster()) {
+          event.append(HH_hadrons[i].id(), 81, 0, 0, HH_hadrons[i].px(),
+                       HH_hadrons[i].py(), HH_hadrons[i].pz(),
+                       HH_hadrons[i].e(), HH_hadrons[i].mass());
+          event[event.size() - 1].vProd(HH_hadrons[i].x(), HH_hadrons[i].y(),
+                                        HH_hadrons[i].z(), HH_hadrons[i].x_t());
+          cl_idx.push_back(i);
+        }
+      }
+      if (!cl_idx.empty()) {
+        case7 &= pythia.next();
+        if (case7) {
+          const int n_in = int(cl_idx.size());
+          for (int ih = 1; ih < event.size(); ++ih) {
+            if (!event[ih].isFinal())
+              continue;
+            int anc = ih, guard = 0;
+            while (anc > n_in && event[anc].mother1() > 0 && guard++ < 1000)
+              anc = event[anc].mother1();
+            if (anc < 1 || anc > n_in)
+              continue;  // not traced back to an input hadron
+            HHhadron& src = HH_hadrons[cl_idx[anc - 1]];
+            HHhadron h;
+            h.is_final(true);
+            h.is_cluster(true);
+            h.is_shth(true);
+            h.id(event[ih].id());
+            h.mass(event[ih].m());
+            h.px(event[ih].px());
+            h.py(event[ih].py());
+            h.pz(event[ih].pz());
+            h.e(event[ih].e());
+            h.pos(src.pos());
+            h.parh(cl_idx[anc - 1]);
+            HH_pythia_hadrons.add(h);
+          }
+        }
+        event.reset();
+      }
     }
 
-    if (!case1 || !case2 || !case3 || !case4 || !case5 || !case6) {
+    if (!case1 || !case2 || !case3 || !case4 || !case5 || !case6 || !case7) {
       if (attempt > 4) {
         need_hadronization = false;
         success = false;
