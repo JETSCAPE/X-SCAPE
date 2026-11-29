@@ -932,6 +932,10 @@
        <beam_remnants>0</beam_remnants>
        <!-- hybrid only: 1 = recoil partons (pstat 1, e.g. LBT's) enter without colour tags, as Hybrid's string building assumes; 0 = keep their tags -->
        <strip_recoil_colour>0</strip_recoil_colour>
+       <!-- all models: every event's partons are hadronized n_frag times (fragmentation oversamples); sample 0 is the event's hadron list as with 1, the others come from copies of the same partons (Hadronization::GetExtraHadronSamples). iColored/Colorless with reseed_per_event: the extra samples are seeded from sample 0's seed, so sample 0 stays as with n_frag 1 -->
+       <n_frag>1</n_frag>
+       <!-- hybrid only, with n_frag > 1: 1 = the thermal partons are sampled again for every extra sample (from the event's surface, kept for it); 0 = one set for all samples -->
+       <resample_per_sample>1</resample_per_sample>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>

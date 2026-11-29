@@ -38,8 +38,16 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
                        vector<shared_ptr<Parton>>& pOut);
   void WriteTask(weak_ptr<JetScapeWriter> w);
   void FinishTask();
+  // <JetHadronization><n_frag> > 1 (the Hadronization task's samples)
+  void BeginSample(int k) override;
+  void EndSamples() override;
 
  private:
+  int sample_ = 0;          // the sample being hadronized (0: the event's)
+  int n_frag_xml_ = 1;      // <JetHadronization><n_frag>
+  bool resample_per_sample_ = true;  // <resample_per_sample>
+  bool in_extra_samples_ = false;
+  std::vector<std::vector<double>> surface_cache_;  // the last hydro surface
   // <beam_remnants>1: add the hard scatterings' beam remnants (with
   // 3dMCGlauber's remnant momentum shared among them) as iColored does
   bool beam_remnants_ = false;
@@ -51,8 +59,9 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          samplings = 0, thermal_sampled = 0, surfaces_hydro = 0, fakes_pos = 0,
          fakes_pos_pz = 0,
          surfaces_finder = 0, remnants = 0, recoils_stripped = 0,
+         extra_samples = 0, extra_failed = 0,
          hadrons = 0, hadrons_shth = 0, hadrons_neg = 0;
-  } totals_;
+  } totals_, sample0_totals_;
   // the event's beam remnants (empty without 3dMCGlauber)
   vector<shared_ptr<Parton>> BeamRemnants();
 

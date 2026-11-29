@@ -229,6 +229,18 @@ void HybridHadronization::InitTask() {
     }
     xml_intin = -1;
 
+    n_frag_xml_ = GetXMLElementInt({"JetHadronization", "n_frag"}, false);
+    if (n_frag_xml_ < 1)
+      n_frag_xml_ = 1;
+    tinyxml2::XMLElement* rps =
+        GetXMLElement({"JetHadronization", "resample_per_sample"}, false);
+    resample_per_sample_ =
+        rps == nullptr ||
+        GetXMLElementInt({"JetHadronization", "resample_per_sample"}, false) == 1;
+    if (n_frag_xml_ > 1)
+      JSINFO << "HybridHadronization: " << n_frag_xml_ << " samples per event, "
+             << (resample_per_sample_ ? "thermal partons sampled again for each"
+                                      : "one set of thermal partons for all");
     beam_remnants_ =
         GetXMLElementInt({"JetHadronization", "beam_remnants"}, false) == 1;
     strip_recoil_colour_ =
@@ -783,6 +795,9 @@ void HybridHadronization::DoHadronization(
     std::shared_ptr<FluidDynamics> hydro_ptr =
         JetScapeSignalManager::Instance()->GetHydroPointer().lock();
     runsampler = HH_thermal.num() == 0 || (hydro_ptr && hydro_ptr->GetActive());
+    if (sample_ > 0) {  // an extra sample (<n_frag> > 1): on request only
+      runsampler = n_frag_xml_ > 1 && resample_per_sample_;
+    }
   }
 
   if (runsampler && inbrick) {
@@ -830,67 +845,77 @@ void HybridHadronization::DoHadronization(
     }
   } else if (runsampler && inhydro) {
     HH_thermal.clear();  // emptying the thermal partons if we're resampling
-    std::vector<SurfaceCellInfo> surface_cells;
-    // the hydro's own freeze-out surface if it handed one to the framework
-    // (MUSIC: <surface_in_memory>1, <freeze_out_surface>1, <skip_surface>0);
-    // then the hydro sets Tc (its freeze-out temperature), not <hydro_Tc>.
-    // Otherwise SurfaceFinder on the stored evolution at <hydro_Tc>.
-    std::shared_ptr<FluidDynamics> hydro_ptr =
-        JetScapeSignalManager::Instance()->GetHydroPointer().lock();
-    if (hydro_ptr) {
-      hydro_ptr->getSurfaceCellVector(surface_cells);
-    }
-    if (!surface_cells.empty()) {
-      double T_fo = hydro_ptr->GetHydroFreezeOutTemperature();
-      if (T_fo <= 0.) {  // not set by the hydro: its surface's mean temperature
-        double sum = 0.;
-        for (const auto& c : surface_cells)
-          sum += c.temperature;
-        T_fo = sum / double(surface_cells.size());
-      }
-      if (std::abs(T_fo - hydro_Tc) > 1e-6) {
-        JSINFO << "HybridHadronization: the hydro's surface (" << surface_cells.size()
-               << " cells): Tc = " << T_fo << " GeV, the hydro's freeze-out "
-               << "temperature (<hydro_Tc> " << hydro_Tc << " not used)";
-      }
-      hydro_Tc = T_fo;
-      ++totals_.surfaces_hydro;
-    } else {
-      GetHydroHyperSurface(hydro_Tc, surface_cells);
-      ++totals_.surfaces_finder;
-    }
-    /*std::cout << "\n\n     Surface Cells\n";
-    for(int icel=0; icel<surface_cells.size(); ++icel){
-        if(icel % int(surface_cells.size()/100) != 0){continue;}
-        std::cout << surface_cells[icel].tau << ":" << surface_cells[icel].eta
-    << ":" << surface_cells[icel].x << ":" << surface_cells[icel].y << ",   ";
-        std::cout << surface_cells[icel].vx << ":" << surface_cells[icel].vy <<
-    ":" << surface_cells[icel].vz << ",   "; std::cout <<
-    surface_cells[icel].qgp_fraction << ":" << surface_cells[icel].temperature
-    << ":" << surface_cells[icel].pressure << "\n";
-    }
-    std::cout << "\n\n";*/
-
-    // Preallocate memory for surface
+    // an extra sample (<n_frag> > 1, <resample_per_sample> 1) samples the
+    // thermal partons again, from the surface of the event's first sampling
+    const bool use_cache = n_frag_xml_ > 1 && resample_per_sample_;
+    const bool from_cache = sample_ > 0 && use_cache && !surface_cache_.empty();
     std::vector<std::vector<double>> surface;
-    surface.reserve(surface_cells.size());
-    for (const auto& cell_info : surface_cells) {
-      std::vector<double> cell = {
-          cell_info.tau,
-          cell_info.x,
-          cell_info.y,
-          cell_info.eta,
-          cell_info.d3sigma_mu[0],
-          cell_info.d3sigma_mu[1],
-          cell_info.d3sigma_mu[2],
-          cell_info.d3sigma_mu[3],
-          cell_info.temperature,
-          cell_info.umu[1] / cell_info.umu[0],  // vx
-          cell_info.umu[2] / cell_info.umu[0],  // vy
-          cell_info.umu[3] / cell_info.umu[0]   // vz
-      };
-      surface.emplace_back(std::move(cell));
+    if (!from_cache) {
+      std::vector<SurfaceCellInfo> surface_cells;
+      // the hydro's own freeze-out surface if it handed one to the framework
+      // (MUSIC: <surface_in_memory>1, <freeze_out_surface>1, <skip_surface>0);
+      // then the hydro sets Tc (its freeze-out temperature), not <hydro_Tc>.
+      // Otherwise SurfaceFinder on the stored evolution at <hydro_Tc>.
+      std::shared_ptr<FluidDynamics> hydro_ptr =
+          JetScapeSignalManager::Instance()->GetHydroPointer().lock();
+      if (hydro_ptr) {
+        hydro_ptr->getSurfaceCellVector(surface_cells);
+      }
+      if (!surface_cells.empty()) {
+        double T_fo = hydro_ptr->GetHydroFreezeOutTemperature();
+        if (T_fo <= 0.) {  // not set by the hydro: its surface's mean temperature
+          double sum = 0.;
+          for (const auto& c : surface_cells)
+            sum += c.temperature;
+          T_fo = sum / double(surface_cells.size());
+        }
+        if (std::abs(T_fo - hydro_Tc) > 1e-6) {
+          JSINFO << "HybridHadronization: the hydro's surface (" << surface_cells.size()
+                 << " cells): Tc = " << T_fo << " GeV, the hydro's freeze-out "
+                 << "temperature (<hydro_Tc> " << hydro_Tc << " not used)";
+        }
+        hydro_Tc = T_fo;
+        ++totals_.surfaces_hydro;
+      } else {
+        GetHydroHyperSurface(hydro_Tc, surface_cells);
+        ++totals_.surfaces_finder;
+      }
+      /*std::cout << "\n\n     Surface Cells\n";
+      for(int icel=0; icel<surface_cells.size(); ++icel){
+          if(icel % int(surface_cells.size()/100) != 0){continue;}
+          std::cout << surface_cells[icel].tau << ":" << surface_cells[icel].eta
+      << ":" << surface_cells[icel].x << ":" << surface_cells[icel].y << ",   ";
+          std::cout << surface_cells[icel].vx << ":" << surface_cells[icel].vy <<
+      ":" << surface_cells[icel].vz << ",   "; std::cout <<
+      surface_cells[icel].qgp_fraction << ":" << surface_cells[icel].temperature
+      << ":" << surface_cells[icel].pressure << "\n";
+      }
+      std::cout << "\n\n";*/
+
+      // Preallocate memory for surface
+      surface.reserve(surface_cells.size());
+      for (const auto& cell_info : surface_cells) {
+        std::vector<double> cell = {
+            cell_info.tau,
+            cell_info.x,
+            cell_info.y,
+            cell_info.eta,
+            cell_info.d3sigma_mu[0],
+            cell_info.d3sigma_mu[1],
+            cell_info.d3sigma_mu[2],
+            cell_info.d3sigma_mu[3],
+            cell_info.temperature,
+            cell_info.umu[1] / cell_info.umu[0],  // vx
+            cell_info.umu[2] / cell_info.umu[0],  // vy
+            cell_info.umu[3] / cell_info.umu[0]   // vz
+        };
+        surface.emplace_back(std::move(cell));
+      }
+      if (use_cache)
+        surface_cache_ = std::move(surface);
     }
+    const std::vector<std::vector<double>>& surf =
+        use_cache ? surface_cache_ : surface;
 
     // initializing sampler with random seed; every sampling of the run its own
     // (the first as before), so the hydro events of a run do not get the same
@@ -898,16 +923,21 @@ void HybridHadronization::DoHadronization(
     ThermalPartonSampler part_samp(
         rand_seed == 0 ? 0u : rand_seed + (unsigned int)totals_.samplings,
         hydro_Tc);
-    part_samp.set_hypersurface(surface);
+    part_samp.set_hypersurface(surf);
     if (boost_invariant) {
       part_samp.sample_2p1d(eta_max_boost_inv);
     } else {
       part_samp.sample_3p1d(Cartesian_hydro);
     }
 
-    JSINFO << "Hydro was sampled, generating " << part_samp.nTot()
-           << " partons (" << part_samp.th_nL() << " light, "
-           << part_samp.th_nS() << " strange).";
+    if (sample_ == 0) {
+      JSINFO << "Hydro was sampled, generating " << part_samp.nTot()
+             << " partons (" << part_samp.th_nL() << " light, "
+             << part_samp.th_nS() << " strange).";
+    } else {
+      VERBOSE(2) << "Hydro was sampled again (sample " << sample_ << "), "
+                 << part_samp.nTot() << " partons.";
+    }
     ++totals_.samplings;
     totals_.thermal_sampled += part_samp.nTot();
 
@@ -1432,6 +1462,28 @@ vector<shared_ptr<Parton>> HybridHadronization::BeamRemnants() {
   return out;
 }
 
+void HybridHadronization::BeginSample(int k) {
+  sample_ = k;
+  if (k > 0 && !in_extra_samples_) {
+    in_extra_samples_ = true;
+    sample0_totals_ = totals_;
+  }
+}
+
+void HybridHadronization::EndSamples() {
+  if (in_extra_samples_) {  // the run totals stay sample 0's
+    const HybridTotals t = totals_;
+    totals_ = sample0_totals_;
+    totals_.samplings = t.samplings;  // also the seeds of the next samplings
+    totals_.thermal_sampled = t.thermal_sampled;
+    totals_.extra_samples += n_frag_xml_ - 1;
+    totals_.extra_failed += (t.failed - sample0_totals_.failed) +
+                            (t.failed_neg - sample0_totals_.failed_neg);
+    in_extra_samples_ = false;
+  }
+  sample_ = 0;
+}
+
 void HybridHadronization::FinishTask() {
   const HybridTotals& t = totals_;
   if (t.events == 0)
@@ -1447,7 +1499,8 @@ void HybridHadronization::FinishTask() {
          << (t.samplings ? double(t.thermal_sampled) / t.samplings : 0.)
          << " thermal partons each; surfaces: the hydro's " << t.surfaces_hydro
          << ", SurfaceFinder's " << t.surfaces_finder << ", Tc " << hydro_Tc
-         << " GeV), beam remnants " << t.remnants
+         << " GeV), extra samples " << t.extra_samples << " (not hadronized "
+         << t.extra_failed << "), beam remnants " << t.remnants
          << ", recoils without colour " << t.recoils_stripped;
   JSINFO << "HybridHadronization:   hadrons " << t.hadrons << " ("
          << t.hadrons / n << " per event, shower-thermal " << t.hadrons_shth

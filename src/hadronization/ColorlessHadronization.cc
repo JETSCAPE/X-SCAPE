@@ -152,6 +152,31 @@ void ColorlessHadronization::WriteTask(weak_ptr<JetScapeWriter> w) {
   f->WriteComment("Hadronization Module : " + GetId());
 }
 
+// The seed of extra sample k from sample 0's (n_frag > 1): no draw from the
+// module's generator, so the later events' seeds stay as without samples.
+static unsigned int SampleSeed(unsigned int seed0, int k) {
+  return seed0 * 2654435761u + 40503u * static_cast<unsigned int>(k) + 1u;
+}
+
+void ColorlessHadronization::BeginSample(int k) {
+  if (k <= 0)
+    return;
+  if (!in_extra_samples_) {
+    in_extra_samples_ = true;
+    sample0_seed_ = last_seed_;
+  }
+  if (reseed_per_event_ && sample0_seed_ != 0)
+    SetNextRandomSeed(SampleSeed(sample0_seed_, k));
+}
+
+void ColorlessHadronization::EndSamples() {
+  if (!in_extra_samples_)
+    return;
+  in_extra_samples_ = false;
+  has_next_seed_ = false;
+  last_seed_ = sample0_seed_;
+}
+
 void ColorlessHadronization::Reseed(unsigned int seed) {
   // Pythia's Rndm takes 0 < seed <= 900000000 (0 would mean "from the clock")
   pythia.rndm.init(static_cast<int>(seed % 900000000u) + 1);

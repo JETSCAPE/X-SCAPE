@@ -172,6 +172,37 @@ void iColoredHadronization::Reseed(unsigned int seed) {
   last_seed_ = seed;
 }
 
+// The seed of extra sample k from sample 0's (n_frag > 1): no draw from the
+// module's generator, so the later events' seeds stay as without samples.
+static unsigned int SampleSeed(unsigned int seed0, int k) {
+  return seed0 * 2654435761u + 40503u * static_cast<unsigned int>(k) + 1u;
+}
+
+void iColoredHadronization::BeginSample(int k) {
+  if (k <= 0)
+    return;
+  if (!in_extra_samples_) {
+    in_extra_samples_ = true;
+    sample0_seed_ = last_seed_;
+    sample0_input_ = last_input_;
+    sample0_audit_ = audit_;
+    sample0_totals_ = totals_;
+  }
+  if (reseed_per_event_ && sample0_seed_ != 0)
+    SetNextRandomSeed(SampleSeed(sample0_seed_, k));
+}
+
+void iColoredHadronization::EndSamples() {
+  if (!in_extra_samples_)
+    return;
+  in_extra_samples_ = false;
+  has_next_seed_ = false;
+  last_seed_ = sample0_seed_;
+  last_input_ = sample0_input_;
+  audit_ = sample0_audit_;
+  totals_ = sample0_totals_;
+}
+
 void iColoredHadronization::ReseedForEvent() {
   if (has_next_seed_) {
     Reseed(next_seed_);

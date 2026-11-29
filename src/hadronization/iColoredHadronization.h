@@ -49,6 +49,13 @@ class iColoredHadronization
   /// The run's colour summary in the log (what the audits added up to).
   void FinishTask();
 
+  /// <JetHadronization><n_frag> > 1: the extra samples (k > 0) are reseeded
+  /// from sample 0's seed and k (with reseed_per_event; sample 0 and the
+  /// generator's draws stay as without samples), and the event's records
+  /// (seed, stored input, colour audit, run totals) stay sample 0's.
+  void BeginSample(int k) override;
+  void EndSamples() override;
+
   /// One entry of the parton list handed to Pythia (status 23): the final
   /// partons, the beam remnants and the colour-balancing parton, as appended.
   struct InputParton {
@@ -156,6 +163,12 @@ class iColoredHadronization
   bool relabel_duplicates_ = false;
   ColourAudit audit_;
   ColourTotals totals_;
+  // sample 0's records while the extra samples run (n_frag > 1)
+  bool in_extra_samples_ = false;
+  unsigned int sample0_seed_ = 0;
+  std::vector<InputParton> sample0_input_;
+  ColourAudit sample0_audit_;
+  ColourTotals sample0_totals_;
   // <JetHadronization><colour_closure>: reconnect (default), reconnect_global,
   // thermal, fake, none (PLAN_lbt_colour_tags.md, B)
   enum class Closure { Reconnect, ReconnectGlobal, Thermal, Fake, None };

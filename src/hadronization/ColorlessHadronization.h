@@ -48,7 +48,15 @@ class ColorlessHadronization
   /// The seed the last DoHadronization() used; 0 if it was not reseeded.
   unsigned int GetLastRandomSeed() const { return last_seed_; }
 
+  /// <JetHadronization><n_frag> > 1: the extra samples (k > 0) are reseeded
+  /// from sample 0's seed and k (with reseed_per_event); the event's seed
+  /// stays sample 0's.
+  void BeginSample(int k) override;
+  void EndSamples() override;
+
  private:
+  bool in_extra_samples_ = false;
+  unsigned int sample0_seed_ = 0;
   double p_fake;
   bool take_recoil;
   double Lambda_QCD;
