@@ -318,6 +318,12 @@ void HybridHadronization::InitTask() {
       drop_thermal_pairs_ =
           GetXMLElementInt({"JetHadronization", "drop_thermal_pairs"}, false) ==
           1;
+    if (GetXMLElement({"JetHadronization", "cluster_negative"}, false))
+      cluster_negative_ =
+          GetXMLElementInt({"JetHadronization", "cluster_negative"}, false) == 1;
+    if (cluster_negative_)
+      JSINFO << "HybridHadronization: negative clusters: hole-hole pairs below "
+             << cluster_mmax_ << " GeV decay to two negative mesons (-831/-832)";
     if (drop_thermal_pairs_)
       JSINFO << "HybridHadronization: thermal-thermal singlets dropped from "
                 "the positive pass and as holes from the negative pass";
@@ -741,6 +747,8 @@ void HybridHadronization::DoHadronization(
     vector<vector<shared_ptr<Parton>>>& shower,
     vector<shared_ptr<Hadron>>& hOut, vector<shared_ptr<Parton>>& pOut) {
   number_p_fake = 0;  // reset counter for the number of fake partons
+  eacc_event_[0] = EnergyAccount();
+  eacc_event_[1] = EnergyAccount();
   thermal_dropped_.clear();  // <drop_thermal_pairs>: this event's
   std::fill(drop_p_pos_, drop_p_pos_ + 4, 0.);
   std::fill(drop_p_neg_, drop_p_neg_ + 4, 0.);
@@ -1200,6 +1208,10 @@ void HybridHadronization::DoHadronization(
         pythia.init();
       }
 
+      eacc_pass_ = EnergyAccount();
+      for (int i = 0; i < HH_shower.num(); ++i)
+        eacc_pass_.lbt_holes += HH_shower[i].e();
+      neg_lbt_end_ = HH_shower.num();
       // add holes left by used thermal partons to HH_shower
       for (int i = 0; i < HH_thermal.num(); ++i) {
         if (HH_thermal[i].is_used()) {
@@ -1215,13 +1227,16 @@ void HybridHadronization::DoHadronization(
             continue;
           }
           HH_shower.add(HH_thermal[i]);
+          eacc_pass_.th_holes += HH_thermal[i].e();
         }
       }
 
+      neg_th_end_ = HH_shower.num();
       // add Extrapartons from recomb() of hadrons to HH_shower of negative
       // partons
       for (int i = 0; i < HH_recomb_extrapartons.num(); ++i) {
         HH_shower.add(HH_recomb_extrapartons[i]);
+        eacc_pass_.extra += HH_recomb_extrapartons[i].e();
       }
 
       if (HH_shower.num() != 0) {
@@ -1243,6 +1258,19 @@ void HybridHadronization::DoHadronization(
     }  // attempting to handle events/configurations with 0 partons will result
        // in a crash
 
+    if (pos_ptn == 1)
+      eacc_pass_ = EnergyAccount();
+    eacc_pass_.sh_in = 0.;
+    for (int i = 0; i < HH_shower.num(); ++i) {
+      eacc_pass_.sh_in += HH_shower[i].e();
+      eacc_pass_.p_in[0] += HH_shower[i].px();
+      eacc_pass_.p_in[1] += HH_shower[i].py();
+      eacc_pass_.p_in[2] += HH_shower[i].pz();
+    }
+    neg_cluster_hadrons_.clear();
+    if (pos_ptn == 0 && (cluster_negative_ || debug_cluster_mass_ > 0)) {
+      negative_clusters();  // phase 3b: pairs of holes (and their diagnostic)
+    }
     int attempt_num = 0;
     bool run_successfully = false;
     while ((attempt_num < attempts_max) && (!run_successfully)) {
@@ -1345,8 +1373,11 @@ void HybridHadronization::DoHadronization(
       // tags are set. if there are colored particles without set color tags, it
       // will dump those partons in particular into a single string
       int num_strings = 0;
-      stringform();
-      num_strings = HH_showerptns[HH_showerptns.num() - 1].string_id();
+      if (HH_showerptns.num() > 0) {  // empty only when every hole is in a
+                                      // negative cluster (<cluster_negative>)
+        stringform();
+        num_strings = HH_showerptns[HH_showerptns.num() - 1].string_id();
+      }
 
       // last attempt in hadronization is done without recombination
       double sh_recofactor_store = sh_recofactor;
@@ -1362,7 +1393,8 @@ void HybridHadronization::DoHadronization(
       }
 
       // running recombination
-      recomb();
+      if (HH_showerptns.num() > 0)
+        recomb();
       sh_recofactor = sh_recofactor_store;
 
       // function to prepare strings for input into PYTHIA8
@@ -1417,6 +1449,45 @@ void HybridHadronization::DoHadronization(
       if (cluster_step_ && pos_ptn == 1) {
         cluster_decay();
       }
+      if (pos_ptn == 0) {  // <cluster_negative>: the negative clusters' hadrons
+        for (auto& h : neg_cluster_hadrons_)
+          HH_hadrons.add(h);
+      }
+
+      if (debug_cluster_mass_ > 0) {  // energy account: before Pythia
+        eacc_att_ = eacc_pass_;
+        EnergyAccount& ea = eacc_att_;
+        if (pos_ptn == 1) {
+          for (int i = 0; i < HH_thermal.num(); ++i) {
+            if (!HH_thermal[i].is_used())
+              continue;
+            ea.th_used += HH_thermal[i].e();
+            ea.p_in[0] += HH_thermal[i].px();
+            ea.p_in[1] += HH_thermal[i].py();
+            ea.p_in[2] += HH_thermal[i].pz();
+          }
+          ea.dropped = drop_attempt_.e_pos;
+          for (int k = 0; k < 3; ++k)
+            ea.p_out[k] = drop_p_pos_[k + 1];
+        }
+        for (int i = 0; i < HH_hadrons.num(); ++i)
+          if (HH_hadrons[i].is_final())
+            ea.reco += HH_hadrons[i].e();
+        for (int i = 0; i < HH_pyremn.num(); ++i) {
+          HHparton& p = HH_pyremn[i];
+          if (std::abs(p.id()) > 1112 && p.PY_tag1() != 0)
+            continue;  // a junction's fake baryon: no four-momentum of its own
+          if (p.is_fakeparton())
+            ea.pyr_fake += p.e();
+          else if (p.is_thermal())
+            ea.pyr_th += p.e();
+          else
+            ea.pyr_sh += p.e();
+        }
+        if (reco_hadrons_pythia)
+          for (int i = 0; i < Initial_hadrons.num(); ++i)
+            ea.initial += Initial_hadrons[i].e();
+      }
 
       // running remaining partons through PYTHIA8 string fragmentation
       run_successfully = invoke_py();
@@ -1437,7 +1508,26 @@ void HybridHadronization::DoHadronization(
           HH_hadrons.add(HH_pythia_hadrons[iHad]);
         }
 
+        if (debug_cluster_mass_ > 0) {  // energy account: after Pythia
+          eacc_att_.after_py = 0.;
+          for (int iHad = 0; iHad < HH_hadrons.num(); ++iHad)
+            if (HH_hadrons[iHad].is_final())
+              eacc_att_.after_py += HH_hadrons[iHad].e();
+        }
         bring_hadrons_to_mass_shell(HH_hadrons);
+        if (debug_cluster_mass_ > 0) {  // energy account: out
+          EnergyAccount& ea = eacc_att_;
+          ea.out = 0.;
+          for (int iHad = 0; iHad < HH_hadrons.num(); ++iHad) {
+            if (!HH_hadrons[iHad].is_final())
+              continue;
+            ea.out += HH_hadrons[iHad].e();
+            ea.p_out[0] += HH_hadrons[iHad].px();
+            ea.p_out[1] += HH_hadrons[iHad].py();
+            ea.p_out[2] += HH_hadrons[iHad].pz();
+          }
+          ea.has = true;
+        }
 
         // hadron propagation (neglect the photons)
         for (int iHad = 0; iHad < HH_hadrons.num(); ++iHad) {
@@ -1475,6 +1565,8 @@ void HybridHadronization::DoHadronization(
     if (attempt_num > 1) {
       totals_.retries += attempt_num - 1;
     }
+    if (run_successfully && debug_cluster_mass_ > 0)
+      eacc_event_[pos_ptn == 1 ? 0 : 1] = eacc_att_;
     // Hybrid + cluster: the successful attempt's strings and clusters
     if (run_successfully && drop_thermal_pairs_ && pos_ptn == 1) {
       drop_totals_.pairs += drop_attempt_.pairs;
@@ -1585,6 +1677,24 @@ void HybridHadronization::DoHadronization(
   }
   ++totals_.events;
   totals_.fakes += number_p_fake;
+  if (debug_cluster_mass_ > 0) {
+    eacc_all_.push_back({eacc_event_[0], eacc_event_[1]});
+    if (debug_cluster_mass_ > 1) {
+      for (int k = 0; k < 2; ++k) {
+        const EnergyAccount& e = eacc_event_[k];
+        if (!e.has)
+          continue;
+        JSINFO << "HybridEnergyAccount ev " << GetCurrentEvent() << " sample "
+               << sample_ << " pass " << (k == 0 ? "+" : "-") << " sh_in "
+               << e.sh_in << " lbt_holes " << e.lbt_holes << " th_holes "
+               << e.th_holes << " extra " << e.extra << " initial " << e.initial
+               << " th_used " << e.th_used << " reco " << e.reco << " pyr_sh "
+               << e.pyr_sh << " pyr_th " << e.pyr_th << " pyr_fake "
+               << e.pyr_fake << " dropped " << e.dropped << " after_py "
+               << e.after_py << " out " << e.out;
+      }
+    }
+  }
   if (drop_thermal_pairs_) {  // what left the positive pass = the skipped holes
     double dp = 0.;
     for (int k = 0; k < 4; ++k)
@@ -1697,6 +1807,50 @@ void HybridHadronization::FinishTask() {
          << "; none (factor < 0) in " << t.neg_scale_skipped;
   if (debug_cluster_mass_ > 0) {
     print_string_diagnostic();
+    print_energy_account();
+  }
+  if (cluster_negative_ || debug_cluster_mass_ > 0) {
+    const NegTotals& t = neg_totals_;
+    static const char* pl[3] = {"th-th", "th-lbt", "lbt-lbt"};
+    std::ostringstream os;
+    for (int k = 0; k < 3; ++k) {
+      std::vector<double> v = neg_pair_m_[k];
+      double med = 0., fr = 0.;
+      if (!v.empty()) {
+        std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+        med = v[v.size() / 2];
+        for (double m : v)
+          fr += (m < cluster_mmax_);
+        fr /= v.size();
+      }
+      os << "; " << pl[k] << " " << t.pairs[k] << " (median " << med
+         << " GeV, below mmax " << fr << ", decayed " << t.decayed[k]
+         << ", above mmax " << t.above[k] << ")";
+    }
+    JSINFO << "HybridHadronization: hole pairs of the negative pass (all "
+              "samples"
+           << (cluster_negative_ ? ", decayed" : ", diagnostic only")
+           << "): holes thermal " << t.holes_th << " LBT " << t.holes_lbt
+           << ", gluon holes " << t.gluon_holes << ", extra partons " << t.extras
+           << ", unpaired thermal " << t.unpaired_th << " LBT " << t.unpaired_lbt
+           << ", heavy-flavour pairs " << t.heavy << ", below the two-meson "
+              "threshold "
+           << t.below << os.str();
+    if (cluster_negative_) {
+      const ClusterTotals& c = neg_checks_;
+      std::ostringstream sp;
+      std::vector<std::pair<long, int>> by_n;
+      for (const auto& x : c.species)
+        by_n.push_back({x.second, x.first});
+      std::sort(by_n.rbegin(), by_n.rend());
+      for (size_t i = 0; i < by_n.size() && i < 10; ++i)
+        sp << " " << by_n[i].second << ":" << by_n[i].first;
+      JSINFO << "HybridHadronization:   negative clusters' hadrons (|id|:count"
+             << sp.str() << "); checks per cluster: largest |p_holes - "
+                            "p_hadrons| "
+             << c.max_dp << " GeV, charge mismatches " << c.charge_bad
+             << ", strangeness mismatches " << c.strange_bad;
+    }
   }
   if (drop_thermal_pairs_) {
     const HybridHadronization::DropTotals& d = drop_totals_;
@@ -2051,6 +2205,63 @@ void HybridHadronization::print_string_diagnostic() {
   }
 }
 
+// the per-pass energy account: mean and RMS over the events of each term
+// and of the stage differences
+void HybridHadronization::print_energy_account() {
+  if (eacc_all_.empty())
+    return;
+  for (int k = 0; k < 2; ++k) {
+    std::vector<std::pair<std::string, std::vector<double>>> cols = {
+        {"in: partons", {}}, {"in: thermal used", {}}, {"in: initial hadrons", {}},
+        {"lbt holes", {}}, {"thermal holes", {}}, {"extra partons", {}},
+        {"pre-Pythia hadrons", {}}, {"Pythia partons: shower", {}},
+        {"Pythia partons: thermal", {}}, {"Pythia partons: fake", {}},
+        {"dropped", {}}, {"after Pythia", {}}, {"out", {}},
+        {"D recomb+stringprep", {}}, {"D Pythia", {}}, {"D mass shell", {}},
+        {"out - in", {}}, {"|p_out - p_in|", {}},
+        {"consumed by recombination", {}}, {"D recombination", {}}};
+    for (const auto& ev : eacc_all_) {
+      const EnergyAccount& e = ev[k];
+      if (!e.has)
+        continue;
+      const double in = e.sh_in + e.th_used, pyr = e.pyr_sh + e.pyr_th + e.pyr_fake;
+      const double v[18] = {e.sh_in, e.th_used, e.initial, e.lbt_holes, e.th_holes,
+                            e.extra, e.reco, e.pyr_sh, e.pyr_th, e.pyr_fake,
+                            e.dropped, e.after_py, e.out,
+                            e.reco + pyr + e.dropped - in,
+                            e.after_py - e.reco - pyr - e.initial,
+                            e.out - e.after_py,
+                            e.out + e.dropped - in - e.initial,
+                            std::sqrt(std::pow(e.p_out[0] - e.p_in[0], 2) +
+                                      std::pow(e.p_out[1] - e.p_in[1], 2) +
+                                      std::pow(e.p_out[2] - e.p_in[2], 2))};
+      // the partons that do not reach Pythia (recombined, or colourless
+      // particles handed on as hadrons), and what recombination makes of them
+      const double consumed = in - e.pyr_sh - e.pyr_th - e.dropped;
+      for (int i = 0; i < 18; ++i)
+        cols[i].second.push_back(v[i]);
+      cols[18].second.push_back(consumed);
+      cols[19].second.push_back(e.reco - consumed);
+    }
+    std::ostringstream os;
+    for (const auto& c : cols) {
+      const auto& x = c.second;
+      if (x.empty())
+        continue;
+      double m = 0., m2 = 0.;
+      for (double y : x) {
+        m += y;
+        m2 += y * y;
+      }
+      m /= x.size();
+      const double rms = std::sqrt(std::max(0., m2 / x.size() - m * m));
+      os << "; " << c.first << " " << m << " (rms " << rms << ")";
+    }
+    JSINFO << "HybridHadronization: energy account, " << (k == 0 ? "+" : "-")
+           << " pass, GeV per event, mean (rms)" << os.str();
+  }
+}
+
 void HybridHadronization::fill_thermal_hist(int k, double e, double pt) {
   int b = int(e / 0.1);
   if (b >= 0 && b < 50)
@@ -2269,6 +2480,219 @@ void HybridHadronization::drop_thermal_pairs() {
     HH_pyremn.remove(i);
 }
 
+// the phase 1 two-body decay of a light quark q and antiquark qb: channel by
+// popped-flavour weight x (2J+1) x mixing x p*, isotropic in the rest frame,
+// exact four-momentum (the second hadron takes the rest), both hadrons at the
+// mean position. false: below the two-meson threshold (nothing consumed).
+// Updates the checks and species of t.
+bool HybridHadronization::cluster_two_body(HHparton& q, HHparton& qb,
+                                           bool shth, ClusterTotals& t,
+                                           std::vector<HHhadron>& out) {
+  ClusterTotals& cluster_attempt_ = t;  // the phase 1 code's name
+  const double E = q.e() + qb.e(), Px = q.px() + qb.px(),
+               Py = q.py() + qb.py(), Pz = q.pz() + qb.pz();
+  const double M = std::sqrt(std::max(0., E * E - Px * Px - Py * Py - Pz * Pz));
+  auto pstar = [](double M, double m1, double m2) {
+    const double s1 = M * M - (m1 + m2) * (m1 + m2),
+                 s2 = M * M - (m1 - m2) * (m1 - m2);
+    return (s1 > 0. && s2 > 0.) ? std::sqrt(s1 * s2) / (2. * M) : 0.;
+  };
+  // channels: popped flavour f; hadron 1 = (q, fbar), hadron 2 = (f, qbbar)
+  struct Ch {
+    int id1, id2;
+    double m1, m2, w;
+  };
+  std::vector<Ch> chans;
+  double wsum = 0.;
+  const int fa = q.id(), fb = -qb.id();
+  for (int f = 1; f <= 3; ++f) {
+    const double pw = (f == 3) ? cluster_strange_weight_ : 1.;
+    if (pw <= 0.)
+      continue;
+    for (const auto& h1 : cluster_mesons_[fa][f]) {
+      for (const auto& h2 : cluster_mesons_[f][fb]) {
+        if (h1.m + h2.m >= M)
+          continue;
+        const double w = pw * h1.w * h2.w * pstar(M, h1.m, h2.m);
+        if (w <= 0.)
+          continue;
+        chans.push_back({h1.id, h2.id, h1.m, h2.m, w});
+        wsum += w;
+      }
+    }
+  }
+  if (wsum <= 0.) {
+    return false;
+  }
+  double r = ran() * wsum;
+  size_t ic = 0;
+  while (ic + 1 < chans.size() && r > chans[ic].w) {
+    r -= chans[ic].w;
+    ++ic;
+  }
+  const Ch& ch = chans[ic];
+  // isotropic two-body decay in the cluster rest frame, boosted to the lab
+  const double ps = pstar(M, ch.m1, ch.m2);
+  const double cth = 2. * ran() - 1., phi = 2. * pi * ran();
+  const double sth = std::sqrt(std::max(0., 1. - cth * cth));
+  double p1[3] = {ps * sth * std::cos(phi), ps * sth * std::sin(phi), ps * cth};
+  const double E1r = std::sqrt(ps * ps + ch.m1 * ch.m1);
+  const double bx = Px / E, by = Py / E, bz = Pz / E, gam = E / M;
+  const double bp = bx * p1[0] + by * p1[1] + bz * p1[2];
+  const double fac = gam * gam / (gam + 1.) * bp + gam * E1r;
+  const double E1 = gam * (E1r + bp);
+  const double q1[3] = {p1[0] + bx * fac, p1[1] + by * fac, p1[2] + bz * fac};
+  // hadron 2 takes the rest: exact four-momentum
+  const double E2 = E - E1;
+  const double q2[3] = {Px - q1[0], Py - q1[1], Pz - q1[2]};
+  const double pos[4] = {0.5 * (q.x() + qb.x()), 0.5 * (q.y() + qb.y()),
+                         0.5 * (q.z() + qb.z()), 0.5 * (q.x_t() + qb.x_t())};
+  const int ids[2] = {ch.id1, ch.id2};
+  const double ms[2] = {ch.m1, ch.m2};
+  const double es[2] = {E1, E2};
+  const double* ps3[2] = {q1, q2};
+  for (int h = 0; h < 2; ++h) {
+    HHhadron had;
+    had.is_final(true);
+    had.is_cluster(true);
+    had.is_shth(shth);
+    had.id(ids[h]);
+    had.mass(ms[h]);
+    had.P(FourVector(ps3[h][0], ps3[h][1], ps3[h][2], es[h]));
+    had.pos(FourVector(pos[0], pos[1], pos[2], pos[3]));
+    out.push_back(had);
+    ++cluster_attempt_.species[std::abs(ids[h])];
+  }
+  // checks against the two partons
+  const double dp = std::max(
+      {std::abs(E - (E1 + E2)), std::abs(Px - (q1[0] + q2[0])),
+       std::abs(Py - (q1[1] + q2[1])), std::abs(Pz - (q1[2] + q2[2])),
+       std::abs(E2 - std::sqrt(q2[0] * q2[0] + q2[1] * q2[1] +
+                               q2[2] * q2[2] + ch.m2 * ch.m2))});
+  cluster_attempt_.max_dp = std::max(cluster_attempt_.max_dp, dp);
+  const int qch = pythia.particleData.chargeType(q.id()) +
+                  pythia.particleData.chargeType(qb.id());
+  const int hch = pythia.particleData.chargeType(ch.id1) +
+                  pythia.particleData.chargeType(ch.id2);
+  if (qch != hch)
+    ++cluster_attempt_.charge_bad;
+  const int qs = -((q.id() == 3) - (qb.id() == -3));
+  if (qs != meson_strangeness(ch.id1) + meson_strangeness(ch.id2))
+    ++cluster_attempt_.strange_bad;
+  return true;
+}
+
+// phase 3b: the holes of the negative pass paired with each other, nearest
+// first (findcloserepl's distance, quark with antiquark); with
+// <cluster_negative>1 a light pair below cluster_mmax decays into two
+// negative hadrons and leaves HH_shower before recombination
+void HybridHadronization::negative_clusters() {
+  if (cluster_negative_ && !cluster_table_built_)
+    build_cluster_meson_table();
+  NegTotals& t = neg_totals_;
+  const int n = HH_shower.num();
+  // 0 LBT hole, 1 thermal hole, 2 extra parton (kept), by HH_shower range
+  auto kind = [&](int i) {
+    return i < neg_lbt_end_ ? 0 : (i < neg_th_end_ ? 1 : 2);
+  };
+  std::vector<int> q, qb;
+  for (int i = 0; i < n; ++i) {
+    HHparton& p = HH_shower[i];
+    const int k = kind(i);
+    if (k == 2) {
+      ++t.extras;
+      continue;
+    }
+    if (p.id() == 21) {
+      ++t.gluon_holes;
+      continue;
+    }
+    if (std::abs(p.id()) > 6 || p.is_fakeparton())
+      continue;
+    (k == 1 ? t.holes_th : t.holes_lbt) += 1;
+    (p.id() > 0 ? q : qb).push_back(i);
+  }
+  struct Cand {
+    double d2;
+    int i, j;
+  };
+  std::vector<Cand> cand;
+  for (int i : q)
+    for (int j : qb) {
+      HHparton& a = HH_shower[i];
+      HHparton& b = HH_shower[j];
+      cand.push_back({a.posDif2(b) + (a.x_t() - b.x_t()) * (a.x_t() - b.x_t()),
+                      i, j});
+    }
+  std::sort(cand.begin(), cand.end(), [](const Cand& x, const Cand& y) {
+    return x.d2 < y.d2 || (x.d2 == y.d2 && (x.i < y.i || (x.i == y.i && x.j < y.j)));
+  });
+  std::vector<char> paired(n, 0);
+  std::vector<int> drop;
+  for (const Cand& c : cand) {
+    if (paired[c.i] || paired[c.j])
+      continue;
+    paired[c.i] = paired[c.j] = 1;
+    HHparton& a = HH_shower[c.i];
+    HHparton& b = HH_shower[c.j];
+    const int nth = (kind(c.i) == 1) + (kind(c.j) == 1);
+    const int type = nth == 2 ? 0 : (nth == 1 ? 1 : 2);
+    ++t.pairs[type];
+    const double E = a.e() + b.e(), px = a.px() + b.px(), py = a.py() + b.py(),
+                 pz = a.pz() + b.pz();
+    const double M = std::sqrt(std::max(0., E * E - px * px - py * py - pz * pz));
+    if (debug_cluster_mass_ > 0)
+      neg_pair_m_[type].push_back(M);
+    if (debug_cluster_mass_ > 1)
+      JSINFO << "HybridHolePair ev " << GetCurrentEvent() << " sample "
+             << sample_ << " type " << type << " m " << M << " d "
+             << std::sqrt(c.d2);
+    if (!cluster_negative_)
+      continue;
+    if (M >= cluster_mmax_) {
+      ++t.above[type];
+      continue;
+    }
+    if (std::abs(a.id()) > 3 || std::abs(b.id()) > 3) {
+      ++t.heavy;
+      continue;
+    }
+    std::vector<HHhadron> hads;
+    if (!cluster_two_body(a, b, nth > 0, neg_checks_, hads)) {
+      ++t.below;
+      continue;
+    }
+    for (auto& h : hads)
+      neg_cluster_hadrons_.push_back(h);
+    // checks against the two holes (as in cluster_decay)
+    const double dE = std::abs(E - hads[0].e() - hads[1].e());
+    const double dpx = std::abs(px - hads[0].px() - hads[1].px());
+    const double dpy = std::abs(py - hads[0].py() - hads[1].py());
+    const double dpz = std::abs(pz - hads[0].pz() - hads[1].pz());
+    neg_checks_.max_dp = std::max({neg_checks_.max_dp, dE, dpx, dpy, dpz});
+    if (pythia.particleData.chargeType(a.id()) +
+            pythia.particleData.chargeType(b.id()) !=
+        pythia.particleData.chargeType(hads[0].id()) +
+            pythia.particleData.chargeType(hads[1].id()))
+      ++neg_checks_.charge_bad;
+    if (-((a.id() == 3) - (b.id() == -3)) !=
+        meson_strangeness(hads[0].id()) + meson_strangeness(hads[1].id()))
+      ++neg_checks_.strange_bad;
+    ++t.decayed[type];
+    drop.push_back(c.i);
+    drop.push_back(c.j);
+  }
+  for (int i : q)
+    if (!paired[i])
+      (kind(i) == 1 ? t.unpaired_th : t.unpaired_lbt) += 1;
+  for (int i : qb)
+    if (!paired[i])
+      (kind(i) == 1 ? t.unpaired_th : t.unpaired_lbt) += 1;
+  std::sort(drop.rbegin(), drop.rend());
+  for (int i : drop)
+    HH_shower.remove(i);
+}
+
 void HybridHadronization::cluster_decay() {
   if (!cluster_table_built_)
     build_cluster_meson_table();
@@ -2334,96 +2758,16 @@ void HybridHadronization::cluster_decay() {
       ++cluster_attempt_.above_mmax;
       continue;
     }
-    auto pstar = [](double M, double m1, double m2) {
-      const double s1 = M * M - (m1 + m2) * (m1 + m2),
-                   s2 = M * M - (m1 - m2) * (m1 - m2);
-      return (s1 > 0. && s2 > 0.) ? std::sqrt(s1 * s2) / (2. * M) : 0.;
-    };
-    // channels: popped flavour f; hadron 1 = (q, fbar), hadron 2 = (f, qbbar)
-    struct Ch {
-      int id1, id2;
-      double m1, m2, w;
-    };
-    std::vector<Ch> chans;
-    double wsum = 0.;
-    const int fa = q.id(), fb = -qb.id();
-    for (int f = 1; f <= 3; ++f) {
-      const double pw = (f == 3) ? cluster_strange_weight_ : 1.;
-      if (pw <= 0.)
-        continue;
-      for (const auto& h1 : cluster_mesons_[fa][f]) {
-        for (const auto& h2 : cluster_mesons_[f][fb]) {
-          if (h1.m + h2.m >= M)
-            continue;
-          const double w = pw * h1.w * h2.w * pstar(M, h1.m, h2.m);
-          if (w <= 0.)
-            continue;
-          chans.push_back({h1.id, h2.id, h1.m, h2.m, w});
-          wsum += w;
-        }
-      }
-    }
-    if (wsum <= 0.) {
+    std::vector<HHhadron> hads;
+    if (!cluster_two_body(q, qb, true, cluster_attempt_, hads)) {
       ++cluster_attempt_.below_threshold;
       continue;
     }
-    double r = ran() * wsum;
-    size_t ic = 0;
-    while (ic + 1 < chans.size() && r > chans[ic].w) {
-      r -= chans[ic].w;
-      ++ic;
-    }
-    const Ch& ch = chans[ic];
-    // isotropic two-body decay in the cluster rest frame, boosted to the lab
-    const double ps = pstar(M, ch.m1, ch.m2);
-    const double cth = 2. * ran() - 1., phi = 2. * pi * ran();
-    const double sth = std::sqrt(std::max(0., 1. - cth * cth));
-    double p1[3] = {ps * sth * std::cos(phi), ps * sth * std::sin(phi), ps * cth};
-    const double E1r = std::sqrt(ps * ps + ch.m1 * ch.m1);
-    const double bx = Px / E, by = Py / E, bz = Pz / E, gam = E / M;
-    const double bp = bx * p1[0] + by * p1[1] + bz * p1[2];
-    const double fac = gam * gam / (gam + 1.) * bp + gam * E1r;
-    const double E1 = gam * (E1r + bp);
-    const double q1[3] = {p1[0] + bx * fac, p1[1] + by * fac, p1[2] + bz * fac};
-    // hadron 2 takes the rest: exact four-momentum
-    const double E2 = E - E1;
-    const double q2[3] = {Px - q1[0], Py - q1[1], Pz - q1[2]};
-    const double pos[4] = {0.5 * (q.x() + qb.x()), 0.5 * (q.y() + qb.y()),
-                           0.5 * (q.z() + qb.z()), 0.5 * (q.x_t() + qb.x_t())};
-    const int ids[2] = {ch.id1, ch.id2};
-    const double ms[2] = {ch.m1, ch.m2};
-    const double es[2] = {E1, E2};
-    const double* ps3[2] = {q1, q2};
-    for (int h = 0; h < 2; ++h) {
-      HHhadron had;
-      had.is_final(true);
-      had.is_cluster(true);
-      had.is_shth(true);
-      had.id(ids[h]);
-      had.mass(ms[h]);
-      had.P(FourVector(ps3[h][0], ps3[h][1], ps3[h][2], es[h]));
-      had.pos(FourVector(pos[0], pos[1], pos[2], pos[3]));
+    for (auto& had : hads) {
       had.add_par(i);
       had.add_par(j);
       HH_hadrons.add(had);
-      ++cluster_attempt_.species[std::abs(ids[h])];
     }
-    // checks against the two partons
-    const double dp = std::max(
-        {std::abs(E - (E1 + E2)), std::abs(Px - (q1[0] + q2[0])),
-         std::abs(Py - (q1[1] + q2[1])), std::abs(Pz - (q1[2] + q2[2])),
-         std::abs(E2 - std::sqrt(q2[0] * q2[0] + q2[1] * q2[1] +
-                                 q2[2] * q2[2] + ch.m2 * ch.m2))});
-    cluster_attempt_.max_dp = std::max(cluster_attempt_.max_dp, dp);
-    const int qch = pythia.particleData.chargeType(q.id()) +
-                    pythia.particleData.chargeType(qb.id());
-    const int hch = pythia.particleData.chargeType(ch.id1) +
-                    pythia.particleData.chargeType(ch.id2);
-    if (qch != hch)
-      ++cluster_attempt_.charge_bad;
-    const int qs = -((q.id() == 3) - (qb.id() == -3));
-    if (qs != meson_strangeness(ch.id1) + meson_strangeness(ch.id2))
-      ++cluster_attempt_.strange_bad;
     ++cluster_attempt_.decayed;
     if (q.is_thermal() && qb.is_thermal())
       ++cluster_attempt_.decayed_thth;
@@ -10919,7 +11263,7 @@ bool HybridHadronization::invoke_py() {
             HHhadron h;
             h.is_final(true);
             h.is_cluster(true);
-            h.is_shth(true);
+            h.is_shth(src.is_shth());  // -831: a negative cluster of LBT holes
             h.id(event[ih].id());
             h.mass(event[ih].m());
             h.px(event[ih].px());

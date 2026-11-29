@@ -958,6 +958,8 @@
        <cluster_partner>nearest</cluster_partner>
        <!-- hybrid only (Hybrid + cluster, phase 3a): 1 = a plain two-parton string of two thermal partons leaves the positive pass, and its two partons are not added to the negative pass as holes (the same partons leave both passes); 0 = as before -->
        <drop_thermal_pairs>0</drop_thermal_pairs>
+       <!-- hybrid only (Hybrid + cluster, phase 3b): 1 = in the negative pass, quark and antiquark holes (LBT and thermal holes) are paired with each other, nearest first; a light pair below cluster_mmax decays into two negative mesons (status -832 with a thermal hole, -831 without) before recombination; the other holes as before. 0 = as before -->
+       <cluster_negative>0</cluster_negative>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>

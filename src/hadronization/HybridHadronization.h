@@ -22,6 +22,7 @@
 #include "Pythia8/Pythia.h"
 
 #include <cmath>
+#include <array>
 #include <map>
 #include <random>
 #include <vector>
@@ -107,6 +108,25 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
     double e_pos = 0., e_neg = 0., max_dp = 0.;
   } drop_totals_, drop_attempt_;
   void drop_thermal_pairs();
+  // per-pass energy account (debug_cluster_mass >= 1; no hadron changes):
+  // energy at the stages of the successful attempt of each pass
+  struct EnergyAccount {
+    double sh_in = 0.,  // partons that start the pass (HH_shower)
+        lbt_holes = 0., th_holes = 0., extra = 0.,  // negative pass: its split
+        initial = 0.,   // pre-existing hadrons given to Pythia
+        th_used = 0.,   // positive pass: thermal partons marked used
+        reco = 0.,      // hadrons before Pythia (recombination, cluster, ...)
+        pyr_sh = 0., pyr_th = 0., pyr_fake = 0.,  // partons given to Pythia
+        dropped = 0.,   // <drop_thermal_pairs>: out of the positive pass
+        after_py = 0.,  // hadrons after Pythia
+        out = 0.;       // hadrons after bring_hadrons_to_mass_shell
+    double p_in[3] = {0., 0., 0.}, p_out[3] = {0., 0., 0.};
+    bool has = false;
+  };
+  EnergyAccount eacc_pass_, eacc_att_;
+  EnergyAccount eacc_event_[2];
+  std::vector<std::array<EnergyAccount, 2>> eacc_all_;
+  void print_energy_account();
   struct PartnerTotals {
     long calls = 0, changed = 0, none_in_cut = 0, lbt_kept = 0;
     double candidates_sum = 0.;  // thermal candidates within the cut
@@ -662,6 +682,28 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   parton_collection HH_recomb_extrapartons;
   parton_collection HH_showerptns, HH_remnants, HH_pyremn;
   hadron_collection HH_hadrons, HH_pythia_hadrons, Initial_hadrons;
+  // <cluster_negative>1 (phase 3b): in the negative pass, quark and antiquark
+  // holes (LBT holes and thermal holes) are paired with each other, nearest
+  // first in findcloserepl's distance; a light pair below <cluster_mmax>
+  // decays by the phase 1 two-body rule into two negative hadrons (status
+  // -832 with a thermal hole, -831 without) and leaves the negative pass's
+  // partons before recombination. Unpaired holes, heavier or heavy-flavour
+  // pairs, gluon holes and recombination's extra partons stay as before.
+  // The pairing and its mass spectrum are also computed for the diagnostic
+  // (debug_cluster_mass >= 1) without the switch. 0 (default) = as before
+  bool cluster_negative_ = false;
+  int neg_lbt_end_ = 0, neg_th_end_ = 0;  // HH_shower ranges, negative pass
+  std::vector<HHhadron> neg_cluster_hadrons_;
+  struct NegTotals {
+    long holes_th = 0, holes_lbt = 0, gluon_holes = 0, extras = 0,
+         unpaired_th = 0, unpaired_lbt = 0, heavy = 0, below = 0;
+    long pairs[3] = {0, 0, 0}, decayed[3] = {0, 0, 0}, above[3] = {0, 0, 0};
+  } neg_totals_;
+  std::vector<double> neg_pair_m_[3];  // diagnostic: th-th, th-lbt, lbt-lbt
+  ClusterTotals neg_checks_;  // per-cluster checks and species
+  void negative_clusters();
+  bool cluster_two_body(HHparton& q, HHparton& qb, bool shth,
+                        ClusterTotals& t, std::vector<HHhadron>& out);
 
   // function to form strings out of original shower
   void stringform();
