@@ -46,6 +46,7 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   int sample_ = 0;          // the sample being hadronized (0: the event's)
   int n_frag_xml_ = 1;      // <JetHadronization><n_frag>
   bool resample_per_sample_ = true;  // <resample_per_sample>
+  bool reco_prefilter_ = true;       // <reco_prefilter>
   bool in_extra_samples_ = false;
   std::vector<std::vector<double>> surface_cache_;  // the last hydro surface
   // <beam_remnants>1: add the hard scatterings' beam remnants (with
@@ -315,8 +316,10 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
       return HHboost(B, x_in());
     }
 
-    double pDif2(HHparton comp) { return dif2(p_in(), comp.p_in()); }
-    double posDif2(HHparton comp) { return dif2(x_in(), comp.x_in()); }
+    // by reference: a copy of the parton per distance was most of the time of
+    // findthermalsibling (every thermal sampling)
+    double pDif2(HHparton& comp) { return dif2(p_in(), comp.p_in()); }
+    double posDif2(HHparton& comp) { return dif2(x_in(), comp.x_in()); }
   };
 
   // hadron class
@@ -595,6 +598,9 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
 
   // scale the energies/momenta of the negative hadrons to have energy
   // conservation
+  // recomb()'s pre-filter of thermal partons (see the .cc)
+  static bool reco_may_pass(HHparton& a, HHparton& b, double t_hi, double cut2);
+
   void scale_kinematics_negative_hadrons(hadron_collection& HH_hadrons,
                                          double shower_energy,
                                          double positive_hadrons_energy);

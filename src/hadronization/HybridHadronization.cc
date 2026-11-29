@@ -229,6 +229,11 @@ void HybridHadronization::InitTask() {
     }
     xml_intin = -1;
 
+    tinyxml2::XMLElement* rpf =
+        GetXMLElement({"JetHadronization", "reco_prefilter"}, false);
+    reco_prefilter_ =
+        rpf == nullptr ||
+        GetXMLElementInt({"JetHadronization", "reco_prefilter"}, false) == 1;
     n_frag_xml_ = GetXMLElementInt({"JetHadronization", "n_frag"}, false);
     if (n_frag_xml_ < 1)
       n_frag_xml_ = 1;
@@ -1894,6 +1899,42 @@ void HybridHadronization::stringform() {
   }
 }
 
+// recomb()'s distance cut with thermal partons, as a necessary condition that
+// depends on q1 and the thermal parton alone. recomb() propagates partons on
+// straight lines (velocity p/E) to a common time T and cuts at
+// dist2 > dist2cut: for a pair (q1, thermal q2) T = max(t1, t2); for a
+// triplet (q1, q2, thermal q3) T is the latest of t1, t2, t3, or t3 when
+// times are equal. So a thermal parton can only pass if the two lines come
+// within the cut at some T in [max(t1, t_th), t_hi] (t_hi: the latest time of
+// all partons) or at T = t_th. The ones that cannot are skipped before the
+// q2 / q3 loops; they would only have been 'continue'd, so the result (order
+// of the candidates, random numbers, hadrons) is the same. A small margin
+// keeps rounding from dropping a parton the exact cut would take.
+bool HybridHadronization::reco_may_pass(HHparton& a, HHparton& b, double t_hi,
+                                        double cut2) {
+  const FourVector pa = a.P(), xa = a.pos(), pb = b.P(), xb = b.pos();
+  const double vax = pa.x() / pa.t(), vay = pa.y() / pa.t(), vaz = pa.z() / pa.t();
+  const double vbx = pb.x() / pb.t(), vby = pb.y() / pb.t(), vbz = pb.z() / pb.t();
+  // b(T) - a(T) = A + B T
+  const double Ax = (xb.x() - vbx * xb.t()) - (xa.x() - vax * xa.t());
+  const double Ay = (xb.y() - vby * xb.t()) - (xa.y() - vay * xa.t());
+  const double Az = (xb.z() - vbz * xb.t()) - (xa.z() - vaz * xa.t());
+  const double Bx = vbx - vax, By = vby - vay, Bz = vbz - vaz;
+  auto d2 = [&](double T) {
+    const double dx = Ax + Bx * T, dy = Ay + By * T, dz = Az + Bz * T;
+    return dx * dx + dy * dy + dz * dz;
+  };
+  const double lim = cut2 * (1. + 1e-6) + 1e-6;
+  if (d2(xb.t()) <= lim)
+    return true;
+  const double lo = std::max(xa.t(), xb.t()), hi = std::max(t_hi, lo);
+  const double BB = Bx * Bx + By * By + Bz * Bz;
+  double T = lo;
+  if (BB > 0.)
+    T = std::min(std::max(-(Ax * Bx + Ay * By + Az * Bz) / BB, lo), hi);
+  return d2(T) <= lim || d2(lo) <= lim || d2(hi) <= lim;
+}
+
 void HybridHadronization::recomb() {
   // parton list for treating thermal siblings for string repair
   parton_collection Extraparton;
@@ -2402,6 +2443,18 @@ void HybridHadronization::recomb() {
   parton_collection considering;
   int element[3];
 
+  // <reco_prefilter> 1: the q2 / q3 loops visit only the shower quarks and the
+  // thermal quarks that can pass the distance cut with q1 (reco_may_pass), in
+  // the same (perm2) order; 0: every position, as before. Same result.
+  const int n_all = showerquarks.num() + HH_thermal.num();
+  double t_hi = -std::numeric_limits<double>::max();
+  for (int i = 0; i < showerquarks.num(); ++i)
+    t_hi = std::max(t_hi, showerquarks[i].x_t());
+  for (int i = 0; i < HH_thermal.num(); ++i)
+    t_hi = std::max(t_hi, HH_thermal[i].x_t());
+  std::vector<int> cand;
+  cand.reserve(n_all);
+
   for (int q1 = 0; q1 < showerquarks.num(); ++q1) {
     // accessing first considered quark
     // set q1 variables here
@@ -2436,7 +2489,18 @@ void HybridHadronization::recomb() {
     considering.add(showerquarks[element[0]]);
     showerquarks[element[0]].status(-991);
 
-    for (int q2 = 0; q2 < showerquarks.num() + HH_thermal.num(); ++q2) {
+    cand.clear();
+    for (int q = 0; q < n_all; ++q) {
+      if (!reco_prefilter_ || perm2[q] > 0 ||
+          (th_recofactor >= 0.001 &&
+           reco_may_pass(considering[0], HH_thermal[-(perm2[q] + 1)], t_hi,
+                         dist2cut))) {
+        cand.push_back(q);
+      }
+    }
+
+    for (size_t c2 = 0; c2 < cand.size(); ++c2) {
+      const int q2 = cand[c2];
       // set q2 variables here - if we can form a meson, then skip q3 loop
       // also skip q3 loop if q2 is at last quark
 
@@ -2537,8 +2601,8 @@ void HybridHadronization::recomb() {
       if ((considering[0].id() * considering[1].id() > 0) &&
           (q2 < showerquarks.num() + HH_thermal.num() - 1) &&
           (maxB_level > -1)) {
-        for (int q3 = q2 + 1; q3 < showerquarks.num() + HH_thermal.num();
-             ++q3) {
+        for (size_t c3 = c2 + 1; c3 < cand.size(); ++c3) {
+          const int q3 = cand[c3];
           double recofactor3 = 2. / 27.;
 
           // removing all but the first two entries in the considering

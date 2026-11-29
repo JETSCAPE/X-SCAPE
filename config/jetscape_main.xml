@@ -936,6 +936,8 @@
        <n_frag>1</n_frag>
        <!-- hybrid only, with n_frag > 1: 1 = the thermal partons are sampled again for every extra sample (from the event's surface, kept for it); 0 = one set for all samples -->
        <resample_per_sample>1</resample_per_sample>
+       <!-- hybrid only: 1 = recombination considers only the thermal partons that can pass its distance cut with the first quark (an exact pre-filter, same hadrons, faster); 0 = all, as before -->
+       <reco_prefilter>1</reco_prefilter>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>
