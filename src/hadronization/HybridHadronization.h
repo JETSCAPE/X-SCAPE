@@ -93,6 +93,20 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // (in findcloserepl's distance); none there: the nearest. If the nearest
   // candidate is an LBT parton, it stays.
   int cluster_partner_ = 0;
+  // <drop_thermal_pairs>1 (phase 3a): a plain two-parton singlet of two
+  // thermal partons leaves the positive pass's Pythia list, and its two
+  // partons are not added to the negative pass as holes (only if both are
+  // found in HH_thermal, marked used, with the same momentum: the same
+  // partons leave both passes). 0 (default) = as before
+  bool drop_thermal_pairs_ = false;
+  std::vector<char> thermal_dropped_;  // per HH_thermal entry, this event
+  double drop_p_pos_[4] = {0., 0., 0., 0.}, drop_p_neg_[4] = {0., 0., 0., 0.};
+  struct DropTotals {
+    long pairs = 0, kept_mismatch = 0, holes_skipped = 0, thermal_chains = 0,
+         thermal_in_junctions = 0, events_dp = 0;
+    double e_pos = 0., e_neg = 0., max_dp = 0.;
+  } drop_totals_, drop_attempt_;
+  void drop_thermal_pairs();
   struct PartnerTotals {
     long calls = 0, changed = 0, none_in_cut = 0, lbt_kept = 0;
     double candidates_sum = 0.;  // thermal candidates within the cut

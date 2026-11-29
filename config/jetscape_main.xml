@@ -956,6 +956,8 @@
        <cluster_thermal_pairs>0</cluster_thermal_pairs>
        <!-- hybrid only (Hybrid + cluster, phase 2): the thermal parton that repairs the open quark or antiquark end of a non-thermal parton: nearest = the nearest in position and time (as before); min_mass = the smallest pair mass, comoving = the smallest opening angle, both among the thermal partons within thermreco_distmax of the end (else the nearest). Changes the hadrons also with cluster_step 0 -->
        <cluster_partner>nearest</cluster_partner>
+       <!-- hybrid only (Hybrid + cluster, phase 3a): 1 = a plain two-parton string of two thermal partons leaves the positive pass, and its two partons are not added to the negative pass as holes (the same partons leave both passes); 0 = as before -->
+       <drop_thermal_pairs>0</drop_thermal_pairs>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>

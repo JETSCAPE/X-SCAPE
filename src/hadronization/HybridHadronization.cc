@@ -314,6 +314,13 @@ void HybridHadronization::InitTask() {
             "HybridHadronization: <cluster_partner> must be nearest, min_mass "
             "or comoving, not '" + cp + "'");
     }
+    if (GetXMLElement({"JetHadronization", "drop_thermal_pairs"}, false))
+      drop_thermal_pairs_ =
+          GetXMLElementInt({"JetHadronization", "drop_thermal_pairs"}, false) ==
+          1;
+    if (drop_thermal_pairs_)
+      JSINFO << "HybridHadronization: thermal-thermal singlets dropped from "
+                "the positive pass and as holes from the negative pass";
     if (cluster_partner_ != 0)
       JSINFO << "HybridHadronization: string-repair partner of non-thermal "
                 "ends: "
@@ -734,6 +741,9 @@ void HybridHadronization::DoHadronization(
     vector<vector<shared_ptr<Parton>>>& shower,
     vector<shared_ptr<Hadron>>& hOut, vector<shared_ptr<Parton>>& pOut) {
   number_p_fake = 0;  // reset counter for the number of fake partons
+  thermal_dropped_.clear();  // <drop_thermal_pairs>: this event's
+  std::fill(drop_p_pos_, drop_p_pos_ + 4, 0.);
+  std::fill(drop_p_neg_, drop_p_neg_ + 4, 0.);
   double energy_hadrons =
       0.;  // needed for the kinetic scaling of the negative hadrons
 
@@ -1194,6 +1204,16 @@ void HybridHadronization::DoHadronization(
       for (int i = 0; i < HH_thermal.num(); ++i) {
         if (HH_thermal[i].is_used()) {
           HH_thermal[i].is_used(false);
+          if (i < int(thermal_dropped_.size()) && thermal_dropped_[i]) {
+            // <drop_thermal_pairs>: its pair left the positive pass
+            ++drop_totals_.holes_skipped;
+            drop_totals_.e_neg += HH_thermal[i].e();
+            drop_p_neg_[0] += HH_thermal[i].e();
+            drop_p_neg_[1] += HH_thermal[i].px();
+            drop_p_neg_[2] += HH_thermal[i].py();
+            drop_p_neg_[3] += HH_thermal[i].pz();
+            continue;
+          }
           HH_shower.add(HH_thermal[i]);
         }
       }
@@ -1386,6 +1406,13 @@ void HybridHadronization::DoHadronization(
       if (debug_cluster_mass_ > 0) {
         diagnose_strings();
       }
+      if (pos_ptn == 1) {  // <drop_thermal_pairs>: this attempt's
+        thermal_dropped_.assign(HH_thermal.num(), 0);
+        std::fill(drop_p_pos_, drop_p_pos_ + 4, 0.);
+        drop_attempt_ = DropTotals();
+        if (drop_thermal_pairs_)
+          drop_thermal_pairs();
+      }
       cluster_attempt_ = ClusterTotals();
       if (cluster_step_ && pos_ptn == 1) {
         cluster_decay();
@@ -1449,6 +1476,13 @@ void HybridHadronization::DoHadronization(
       totals_.retries += attempt_num - 1;
     }
     // Hybrid + cluster: the successful attempt's strings and clusters
+    if (run_successfully && drop_thermal_pairs_ && pos_ptn == 1) {
+      drop_totals_.pairs += drop_attempt_.pairs;
+      drop_totals_.kept_mismatch += drop_attempt_.kept_mismatch;
+      drop_totals_.thermal_chains += drop_attempt_.thermal_chains;
+      drop_totals_.thermal_in_junctions += drop_attempt_.thermal_in_junctions;
+      drop_totals_.e_pos += drop_attempt_.e_pos;
+    }
     if (run_successfully) {
       if (debug_cluster_mass_ > 0) {
         commit_string_diagnostic(pos_ptn == 1);
@@ -1551,6 +1585,14 @@ void HybridHadronization::DoHadronization(
   }
   ++totals_.events;
   totals_.fakes += number_p_fake;
+  if (drop_thermal_pairs_) {  // what left the positive pass = the skipped holes
+    double dp = 0.;
+    for (int k = 0; k < 4; ++k)
+      dp = std::max(dp, std::abs(drop_p_pos_[k] - drop_p_neg_[k]));
+    drop_totals_.max_dp = std::max(drop_totals_.max_dp, dp);
+    if (dp > 1e-9)
+      ++drop_totals_.events_dp;
+  }
 }
 
 // The beam remnants of the event's hard scatterings, as iColored adds them:
@@ -1655,6 +1697,22 @@ void HybridHadronization::FinishTask() {
          << "; none (factor < 0) in " << t.neg_scale_skipped;
   if (debug_cluster_mass_ > 0) {
     print_string_diagnostic();
+  }
+  if (drop_thermal_pairs_) {
+    const HybridHadronization::DropTotals& d = drop_totals_;
+    JSINFO << "HybridHadronization: dropped thermal-thermal singlets (all "
+              "samples): "
+           << d.pairs << " (" << d.pairs / n << " per event), energy "
+           << d.e_pos << " GeV out of the positive pass, holes skipped "
+           << d.holes_skipped << " with " << d.e_neg
+           << " GeV; per event largest |p_dropped - p_holes| component "
+           << d.max_dp << " GeV (events above 1e-9: " << d.events_dp
+           << "); kept (a string copy with another momentum than its thermal "
+              "parton) "
+           << d.kept_mismatch << "; thermal-only chains of more than two "
+              "partons (kept) "
+           << d.thermal_chains << ", thermal partons in junction systems (kept) "
+           << d.thermal_in_junctions;
   }
   if (cluster_partner_ != 0) {
     const PartnerTotals& p = partner_totals_;
@@ -2097,6 +2155,118 @@ static int meson_strangeness(int id) {
   if (id < 0)
     std::swap(q, qbar);
   return -((q == 3) - (qbar == 3));
+}
+
+// phase 3a: plain two-parton thermal-thermal singlets leave the positive
+// pass; their thermal-list entries are flagged so that they are not added to
+// the negative pass as holes
+void HybridHadronization::drop_thermal_pairs() {
+  const int nrem = HH_pyremn.num();
+  const int b = std::min(std::max(pyremn_strings_begin_, 0), nrem);
+  for (int i = 0; i < b; ++i)
+    if (HH_pyremn[i].is_thermal() && !HH_pyremn[i].is_fakeparton())
+      ++drop_attempt_.thermal_in_junctions;
+  std::unordered_map<int, int> uses, at_acol;
+  for (int i = 0; i < nrem; ++i) {
+    HHparton& p = HH_pyremn[i];
+    if (p.col() > 0)
+      ++uses[p.col()];
+    if (p.acol() > 0)
+      ++uses[p.acol()];
+    if (std::abs(p.id()) > 1112)
+      for (int t : {p.PY_tag1(), p.PY_tag2(), p.PY_tag3()})
+        if (t > 0)
+          ++uses[t];
+  }
+  for (int i = b; i < nrem; ++i)
+    if (HH_pyremn[i].acol() > 0)
+      at_acol[HH_pyremn[i].acol()] = i;
+  auto plain = [](HHparton& p) {
+    return p.PY_par1() == -1 && p.PY_par2() == -1 && p.PY_dau1() == -1 &&
+           p.PY_dau2() == -1 && p.PY_stat() > 0 && p.PY_origid() == 0 &&
+           !p.is_fakeparton();
+  };
+  // the thermal-list entry of a string copy: same flavour and position,
+  // marked used, not yet taken, the same three-momentum (1e-6 GeV); -1: none
+  auto entry = [&](HHparton& p, bool& mismatch) {
+    int k_pos = -1;
+    for (int k = 0; k < HH_thermal.num(); ++k) {
+      HHparton& t = HH_thermal[k];
+      if (t.id() != p.id() || !t.is_used() || thermal_dropped_[k])
+        continue;
+      if (std::abs(t.x() - p.x()) > 1e-9 || std::abs(t.y() - p.y()) > 1e-9 ||
+          std::abs(t.z() - p.z()) > 1e-9 || std::abs(t.x_t() - p.x_t()) > 1e-9)
+        continue;
+      if (std::abs(t.px() - p.px()) < 1e-6 && std::abs(t.py() - p.py()) < 1e-6 &&
+          std::abs(t.pz() - p.pz()) < 1e-6)
+        return k;
+      k_pos = k;
+    }
+    mismatch = k_pos >= 0;
+    return -1;
+  };
+  // thermal-only chains longer than two partons (kept)
+  for (int i = b; i < nrem; ++i) {
+    HHparton& q = HH_pyremn[i];
+    if (q.col() <= 0 || q.acol() != 0 || !q.is_thermal())
+      continue;
+    int cur = i, n = 1;
+    bool all_th = true;
+    while (HH_pyremn[cur].col() > 0) {
+      auto it = at_acol.find(HH_pyremn[cur].col());
+      if (it == at_acol.end() || n > nrem) {
+        all_th = false;
+        break;
+      }
+      cur = it->second;
+      ++n;
+      all_th &= HH_pyremn[cur].is_thermal() && !HH_pyremn[cur].is_fakeparton();
+    }
+    if (all_th && n > 2)
+      ++drop_attempt_.thermal_chains;
+  }
+  std::vector<int> drop;
+  for (int i = b; i < nrem; ++i) {
+    HHparton& q = HH_pyremn[i];
+    if (q.id() < 1 || q.id() > 6 || q.col() <= 0 || q.acol() != 0 ||
+        !q.is_thermal())
+      continue;
+    const int c = q.col();
+    if (uses[c] != 2)
+      continue;
+    auto it = at_acol.find(c);
+    if (it == at_acol.end())
+      continue;
+    const int j = it->second;
+    HHparton& qb = HH_pyremn[j];
+    if (qb.id() > -1 || qb.id() < -6 || qb.col() != 0 || !qb.is_thermal())
+      continue;
+    if (!plain(q) || !plain(qb))
+      continue;
+    bool mq = false, mqb = false;
+    const int kq = entry(q, mq);
+    const int kqb = (kq >= 0) ? entry(qb, mqb) : -1;
+    if (kq < 0 || kqb < 0 || kq == kqb) {
+      if (mq || mqb)
+        ++drop_attempt_.kept_mismatch;
+      continue;
+    }
+    thermal_dropped_[kq] = 1;
+    thermal_dropped_[kqb] = 1;
+    for (HHparton* p : {&q, &qb}) {
+      drop_attempt_.e_pos += p->e();
+      drop_p_pos_[0] += p->e();
+      drop_p_pos_[1] += p->px();
+      drop_p_pos_[2] += p->py();
+      drop_p_pos_[3] += p->pz();
+    }
+    ++drop_attempt_.pairs;
+    drop.push_back(i);
+    drop.push_back(j);
+  }
+  std::sort(drop.rbegin(), drop.rend());
+  for (int i : drop)
+    HH_pyremn.remove(i);
 }
 
 void HybridHadronization::cluster_decay() {
