@@ -86,6 +86,23 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // thermal partons (the behaviour of 46a6d37e); 0 (default) = only one
   // shower and one thermal parton
   bool cluster_thermal_pairs_ = false;
+  // <cluster_direction>1: in the two-meson decay of a cluster with exactly
+  // one shower parton (positive pass), the meson with the shower parton's
+  // quark goes along that parton's direction in the cluster rest frame,
+  // smeared as in Herwig's ClusterDecayer: cos(theta) = 1 + <cluster_smear>
+  // ln(R), redrawn below -1, phi flat (no smearing for <cluster_smear> <=
+  // 0.001); the other meson opposite. Hole clusters stay isotropic.
+  // 0 (default) = isotropic, as before
+  bool cluster_direction_ = false;
+  double cluster_smear_ = 0.78;
+  // <cluster_light>1: a pair of mass M (positive and negative clusters) goes
+  // to strings if M lies below the lightest meson window (Pythia's
+  // mMin..mMax of the resonances) of its flavour content, becomes one meson
+  // with m = M and the pair's four-momentum if M lies in a window and below
+  // <cluster_one_hadron_mmax> (GeV; weight (2J+1) x mixing x Breit-Wigner(M)),
+  // else two mesons as before. 0 (default) = always two mesons
+  bool cluster_light_ = false;
+  double cluster_one_hadron_mmax_ = 1.3;
   // <cluster_partner> (phase 2): which thermal parton repairs the open quark
   // or antiquark end of a non-thermal parton in findcloserepl. 0 nearest
   // (default: the nearest in position and time, as before); 1 min_mass: the
@@ -168,7 +185,8 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
     long candidates = 0, decayed = 0, above_mmax = 0, below_threshold = 0,
          heavy = 0, hadrons = 0, charge_bad = 0, strange_bad = 0,
          decayed_shth = 0, decayed_thth = 0,  // by ends: shower-thermal, thermal-thermal
-         thth_kept = 0;  // thermal-thermal left to Pythia (<cluster_thermal_pairs>0)
+         thth_kept = 0,  // thermal-thermal left to Pythia (<cluster_thermal_pairs>0)
+         below_window = 0, one_hadron = 0;  // <cluster_light>
     double max_dp = 0.;  // largest |p_partons - p_hadrons| component, GeV
     std::map<int, long> species;  // |id| of the cluster hadrons
   } cluster_totals_, cluster_attempt_;
@@ -696,14 +714,18 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   std::vector<HHhadron> neg_cluster_hadrons_;
   struct NegTotals {
     long holes_th = 0, holes_lbt = 0, gluon_holes = 0, extras = 0,
-         unpaired_th = 0, unpaired_lbt = 0, heavy = 0, below = 0;
+         unpaired_th = 0, unpaired_lbt = 0, heavy = 0, below = 0,
+         below_window = 0, one_hadron = 0;  // <cluster_light>
     long pairs[3] = {0, 0, 0}, decayed[3] = {0, 0, 0}, above[3] = {0, 0, 0};
   } neg_totals_;
   std::vector<double> neg_pair_m_[3];  // diagnostic: th-th, th-lbt, lbt-lbt
   ClusterTotals neg_checks_;  // per-cluster checks and species
   void negative_clusters();
   bool cluster_two_body(HHparton& q, HHparton& qb, bool shth,
-                        ClusterTotals& t, std::vector<HHhadron>& out);
+                        ClusterTotals& t, std::vector<HHhadron>& out,
+                        int dir_from = 0);
+  int cluster_light_decay(HHparton& q, HHparton& qb, bool shth,
+                          ClusterTotals& t, std::vector<HHhadron>& out);
 
   // function to form strings out of original shower
   void stringform();

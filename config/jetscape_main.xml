@@ -960,6 +960,12 @@
        <drop_thermal_pairs>0</drop_thermal_pairs>
        <!-- hybrid only (Hybrid + cluster, phase 3b): 1 = in the negative pass, quark and antiquark holes (LBT and thermal holes) are paired with each other, nearest first; a light pair below cluster_mmax decays into two negative mesons (status -832 with a thermal hole, -831 without) before recombination; the other holes as before. 0 = as before -->
        <cluster_negative>0</cluster_negative>
+       <!-- hybrid only, with cluster_step 1: 1 = in the two-meson decay of a shower-thermal cluster the meson with the shower parton's quark keeps that parton's direction in the cluster rest frame, smeared as in Herwig's ClusterDecayer (cos = 1 + cluster_smear ln R, redrawn below -1); hole clusters stay isotropic. 0 = isotropic -->
+       <cluster_direction>0</cluster_direction>
+       <cluster_smear>0.78</cluster_smear>
+       <!-- hybrid only, with cluster_step or cluster_negative: 1 = a pair below the lightest resonance window (Pythia's mMin) of its flavour content goes to strings; inside a window and below cluster_one_hadron_mmax (GeV) it becomes one meson with m = M (off-shell, kept off the mass-shell correction; with pythia_decays off it is written with m = M) and the pair's four-momentum; else two mesons. 0 = always two mesons -->
+       <cluster_light>0</cluster_light>
+       <cluster_one_hadron_mmax>1.3</cluster_one_hadron_mmax>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>
