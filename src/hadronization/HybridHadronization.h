@@ -58,6 +58,11 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // (1, default: one common energy factor per event, see
   // scale_kinematics_negative_hadrons)
   bool scale_negative_hadrons_ = true;
+  // <debug_string_pt> > 0: print every Pythia hadron above this pT at
+  // |eta| < 1 with the input partons of its string, both passes (diagnostic;
+  // 0, default: off)
+  double debug_string_pt_ = 0.;
+  bool in_negative_pass_ = false;
   // the run's totals, printed by FinishTask
   struct HybridTotals {
     long events = 0, failed = 0, failed_neg = 0, retries = 0, fakes = 0,
@@ -595,6 +600,10 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
                                         int pythia_attempt, bool find_positions,
                                         bool is_recohadron,
                                         bool recohadron_shsh);
+  // <debug_string_pt>: one line per hadron above that pT at |eta| < 1 with
+  // the input partons of its string (diagnostic)
+  void DebugStringHadron(Pythia8::Event& event, int h,
+                         const std::vector<int>& mothers);
 
   // function to 'shake' the event a bit to bring the hadrons to their mass
   // shell

@@ -942,6 +942,8 @@
        <reco_prefilter>1</reco_prefilter>
        <!-- hybrid only: 1 = the negative hadrons' energies and momenta are scaled by one common factor per event, so that the positive minus the negative hadrons' energy equals the positive minus the negative partons' energy (as before); 0 = left as Pythia made them. The factor is reported in the run summary either way -->
        <scale_negative_hadrons>1</scale_negative_hadrons>
+       <!-- hybrid only, diagnostic: > 0 = print every Pythia hadron above this pT (GeV) at |eta| < 1 with the input partons of its string, both passes (lines HybridStringDebug); 0 = off -->
+       <debug_string_pt>0</debug_string_pt>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>

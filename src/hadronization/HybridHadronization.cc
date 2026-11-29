@@ -257,6 +257,13 @@ void HybridHadronization::InitTask() {
           "HybridHadronization: <beam_remnants>1 needs 3dMCGlauber "
           "(USE_3DGlauber)");
 #endif
+    tinyxml2::XMLElement* dsp =
+        GetXMLElement({"JetHadronization", "debug_string_pt"}, false);
+    if (dsp != nullptr)
+      dsp->QueryDoubleText(&debug_string_pt_);
+    if (debug_string_pt_ > 0.)
+      JSINFO << "HybridHadronization: string diagnostic for hadrons above "
+             << debug_string_pt_ << " GeV at |eta| < 1 (HybridStringDebug)";
     tinyxml2::XMLElement* snh =
         GetXMLElement({"JetHadronization", "scale_negative_hadrons"}, false);
     scale_negative_hadrons_ =
@@ -1097,6 +1104,7 @@ void HybridHadronization::DoHadronization(
 
   // separately running over positive and negative partons
   for (int pos_ptn = 1; pos_ptn >= 0; --pos_ptn) {
+    in_negative_pass_ = (pos_ptn == 0);  // for <debug_string_pt>
     double tmp_threco =
         th_recofactor;  // need to keep track of th_recofactor (strength) to
                         // disable it for negative partons
@@ -1587,6 +1595,151 @@ double HybridHadronization::scale_kinematics_negative_hadrons(
     }
   }
   return e_scaling_factor;
+}
+
+// <debug_string_pt>: the hadron, its primary hadron (above the decays), and
+// the input partons of its string: type q (from the parton list: shower
+// partons in the positive pass, holes in the negative one), t (thermal), f
+// (fake), x (not an input parton), with pid, pT, eta, phi
+void HybridHadronization::DebugStringHadron(Pythia8::Event& event, int h,
+                                            const std::vector<int>& mothers) {
+  int prim = h;
+  while (event[prim].mother1() > 0 && std::abs(event[prim].status()) >= 91 &&
+         std::abs(event[prim].status()) <= 99)
+    prim = event[prim].mother1();
+  Pythia8::Vec4 sys(0., 0., 0., 0.);
+  int nq = 0, nth = 0, nfake = 0, nother = 0;
+  double maxpt = 0.;
+  std::ostringstream ps;
+  for (int m : mothers) {
+    if (m <= 0 || m >= event.size())
+      continue;
+    char type = 'x';
+    if (m <= HH_pyremn.num()) {
+      HHparton& q = HH_pyremn[m - 1];
+      if (q.is_fakeparton()) {
+        type = 'f';
+        ++nfake;
+      } else if (q.is_thermal()) {
+        type = 't';
+        ++nth;
+      } else {
+        type = 'q';
+        ++nq;
+      }
+    } else {
+      ++nother;
+    }
+    sys += event[m].p();
+    maxpt = std::max(maxpt, event[m].pT());
+    ps << " " << type << ":" << event[m].id() << ":" << event[m].pT() << ":"
+       << event[m].eta() << ":" << event[m].phi();
+  }
+  // the primary hadron's colour singlet, traced by colour among the input
+  // partons from its first mother (a copy is mapped to its original first)
+  auto to_input = [&](int i) {
+    int guard = 0;
+    while (i > 0 && event[i].mother1() > 0 &&
+           (std::abs(event[i].status()) >= 71 &&
+            std::abs(event[i].status()) <= 79) &&
+           guard++ < 50)
+      i = event[i].mother1();
+    return i;
+  };
+  std::vector<int> chain;
+  Pythia8::Vec4 csum(0., 0., 0., 0.);
+  const int a0 = event[prim].mother1();
+  if (a0 > 0 && std::abs(event[prim].status()) >= 81 &&
+      std::abs(event[prim].status()) <= 89) {
+    int cur = to_input(a0);
+    const bool forward = event[cur].col() != 0;  // follow colour, else anti
+    std::vector<char> seen(event.size(), 0);
+    while (cur > 0 && !seen[cur] && chain.size() < 500) {
+      seen[cur] = 1;
+      chain.push_back(cur);
+      csum += event[cur].p();
+      const int tag = forward ? event[cur].col() : event[cur].acol();
+      if (tag == 0)
+        break;
+      int next = 0;
+      for (int j = 1; j < event.size(); ++j) {
+        if (j == cur || std::abs(event[j].status()) >= 71)
+          continue;  // input partons only (hadronized: negative status)
+        if (event[j].isFinal() || std::abs(event[j].status()) >= 81)
+          continue;
+        if ((forward ? event[j].acol() : event[j].col()) == tag) {
+          next = j;
+          break;
+        }
+      }
+      cur = next;
+    }
+  }
+  // the hadrons made from the same string (primaries with the same mothers)
+  int nsib = 0;
+  double esib = 0.;
+  for (int j = 1; j < event.size(); ++j) {
+    const int s = std::abs(event[j].status());
+    if (s >= 81 && s <= 89 && event[j].mother1() == event[prim].mother1() &&
+        event[j].mother2() == event[prim].mother2()) {
+      ++nsib;
+      esib += event[j].e();
+    }
+  }
+  // the entries of the primary's mother range (Pythia's copies) with their
+  // originals, and the hadrons made from the same string
+  if (in_negative_pass_) {
+    auto entry = [&](int i) {
+      std::ostringstream o;
+      o << i << "[st " << event[i].status() << " id " << event[i].id()
+        << " E " << event[i].e() << " p " << event[i].px() << ","
+        << event[i].py() << "," << event[i].pz() << " m " << event[i].m()
+        << " mo " << event[i].mother1() << "," << event[i].mother2()
+        << " col " << event[i].col() << "," << event[i].acol() << "]";
+      return o.str();
+    };
+    std::ostringstream o;
+    for (int i = event[prim].mother1();
+         i > 0 && i <= std::max(event[prim].mother1(), event[prim].mother2());
+         ++i) {
+      o << " copy " << entry(i);
+      int k = i, guard = 0;
+      while (event[k].mother1() > 0 && guard++ < 10 &&
+             std::abs(event[k].status()) >= 71 &&
+             std::abs(event[k].status()) <= 79) {
+        k = event[k].mother1();
+        o << " <- " << entry(k);
+      }
+    }
+    for (int j = 1; j < event.size(); ++j) {
+      const int s = std::abs(event[j].status());
+      if (s >= 81 && s <= 89 && event[j].mother1() == event[prim].mother1() &&
+          event[j].mother2() == event[prim].mother2())
+        o << " hadron " << entry(j);
+    }
+    JSINFO << "HybridStringDump event " << totals_.events << " sample "
+           << sample_ << " hadron_pt " << event[h].pT() << o.str();
+  }
+  JSINFO << "HybridStringChain pass " << (in_negative_pass_ ? "neg" : "pos")
+         << " event " << totals_.events << " sample " << sample_ << " hadron_pt "
+         << event[h].pT() << " primary_status " << event[prim].status()
+         << " chain_n " << chain.size() << " chain_e " << csum.e()
+         << " chain_pt " << csum.pT() << " chain_m " << csum.mCalc()
+         << " string_hadrons " << nsib << " string_hadrons_e " << esib
+         << " primary_mothers " << event[prim].mother1() << " "
+         << event[prim].mother2() << " chain_first_last "
+         << (chain.empty() ? 0 : chain.front()) << " "
+         << (chain.empty() ? 0 : chain.back());
+  JSINFO << "HybridStringDebug pass " << (in_negative_pass_ ? "neg" : "pos")
+         << " event " << totals_.events << " sample " << sample_ << " hadron "
+         << event[h].id() << " pt " << event[h].pT() << " eta "
+         << event[h].eta() << " phi " << event[h].phi() << " status "
+         << event[h].status() << " primary " << event[prim].id() << " "
+         << event[prim].status() << " " << event[prim].pT() << " n "
+         << mothers.size() << " q " << nq << " t " << nth << " f " << nfake
+         << " x " << nother << " sys_pt " << sys.pT() << " sys_m "
+         << sys.mCalc() << " sys_e " << sys.e() << " max_parton_pt " << maxpt
+         << " partons" << ps.str();
 }
 
 void HybridHadronization::convert_color_tags_to_int_type(
@@ -9908,6 +10061,9 @@ void HybridHadronization::set_spacetime_for_pythia_hadrons(
       // sorting and removing duplicate entries
       std::sort(mothers.begin(), mothers.end());
       mothers.erase(std::unique(mothers.begin(), mothers.end()), mothers.end());
+      if (debug_string_pt_ > 0. && event[hadron_idx].pT() > debug_string_pt_ &&
+          std::abs(event[hadron_idx].eta()) < 1.)
+        DebugStringHadron(event, hadron_idx, mothers);
 
       // first, using mothers to determine if this hadron was formed via
       // recombination, or by string fragmentation
