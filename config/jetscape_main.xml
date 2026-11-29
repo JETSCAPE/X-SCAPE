@@ -910,6 +910,7 @@
        <thermal_recofactor>1.0</thermal_recofactor>
        <!--switch for recombination biased by the time of the partons-->
        <recobias_t>0</recobias_t>
+       <!--hybrid: Tc of the thermal partons when the hydro hands over no surface of its own (SurfaceFinder on the stored evolution); with the hydro's surface (MUSIC: surface_in_memory 1, freeze_out_surface 1, skip_surface 0) its freeze-out temperature is Tc-->
        <hydro_Tc>0.16</hydro_Tc>
        <eta_max_boost_inv>2.0</eta_max_boost_inv> <!--only relevant for boost invariant hydro, max eta for thermal parton sampler-->
        <!--free-straming propagation of hadrons after hadronization-->

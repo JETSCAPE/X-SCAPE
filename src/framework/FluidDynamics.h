@@ -509,6 +509,7 @@ class FluidDynamics : public JetScapeModuleBase {
    * @return Freeze-out temperature (of type Jetscape::real).
    */
   Jetscape::real GetHydroFreezeOutTemperature() const {
+    // negative: the hydro did not set it (e.g. freeze-out at an energy density)
     return (hydro_freeze_out_temperature);
   }
 

@@ -497,6 +497,9 @@ void MpiMusic::InitializeHydro(Parameter parameter_list) {
         GetXMLElementDouble({"Hydro", "MUSIC", "freezeout_temperature"});
     if (freezeout_temperature > 0.05) {
       music_hydro_ptr->set_parameter("T_freeze", freezeout_temperature);
+      // the temperature of MUSIC's surface, for the modules that take it
+      // (HybridHadronization's thermal partons)
+      hydro_freeze_out_temperature = freezeout_temperature;
     } else {
       JSWARN << "The input freeze-out temperature is too low! T_frez = "
              << freezeout_temperature << " GeV!";

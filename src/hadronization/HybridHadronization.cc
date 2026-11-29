@@ -831,7 +831,34 @@ void HybridHadronization::DoHadronization(
   } else if (runsampler && inhydro) {
     HH_thermal.clear();  // emptying the thermal partons if we're resampling
     std::vector<SurfaceCellInfo> surface_cells;
-    GetHydroHyperSurface(hydro_Tc, surface_cells);
+    // the hydro's own freeze-out surface if it handed one to the framework
+    // (MUSIC: <surface_in_memory>1, <freeze_out_surface>1, <skip_surface>0);
+    // then the hydro sets Tc (its freeze-out temperature), not <hydro_Tc>.
+    // Otherwise SurfaceFinder on the stored evolution at <hydro_Tc>.
+    std::shared_ptr<FluidDynamics> hydro_ptr =
+        JetScapeSignalManager::Instance()->GetHydroPointer().lock();
+    if (hydro_ptr) {
+      hydro_ptr->getSurfaceCellVector(surface_cells);
+    }
+    if (!surface_cells.empty()) {
+      double T_fo = hydro_ptr->GetHydroFreezeOutTemperature();
+      if (T_fo <= 0.) {  // not set by the hydro: its surface's mean temperature
+        double sum = 0.;
+        for (const auto& c : surface_cells)
+          sum += c.temperature;
+        T_fo = sum / double(surface_cells.size());
+      }
+      if (std::abs(T_fo - hydro_Tc) > 1e-6) {
+        JSINFO << "HybridHadronization: the hydro's surface (" << surface_cells.size()
+               << " cells): Tc = " << T_fo << " GeV, the hydro's freeze-out "
+               << "temperature (<hydro_Tc> " << hydro_Tc << " not used)";
+      }
+      hydro_Tc = T_fo;
+      ++totals_.surfaces_hydro;
+    } else {
+      GetHydroHyperSurface(hydro_Tc, surface_cells);
+      ++totals_.surfaces_finder;
+    }
     /*std::cout << "\n\n     Surface Cells\n";
     for(int icel=0; icel<surface_cells.size(); ++icel){
         if(icel % int(surface_cells.size()/100) != 0){continue;}
@@ -1411,7 +1438,9 @@ void HybridHadronization::FinishTask() {
          << t.fakes << " (" << t.fakes / n << " per event)";
   JSINFO << "HybridHadronization:   thermal samplings " << t.samplings << " ("
          << (t.samplings ? double(t.thermal_sampled) / t.samplings : 0.)
-         << " thermal partons each), beam remnants " << t.remnants
+         << " thermal partons each; surfaces: the hydro's " << t.surfaces_hydro
+         << ", SurfaceFinder's " << t.surfaces_finder << ", Tc " << hydro_Tc
+         << " GeV), beam remnants " << t.remnants
          << ", recoils without colour " << t.recoils_stripped;
   JSINFO << "HybridHadronization:   hadrons " << t.hadrons << " ("
          << t.hadrons / n << " per event, shower-thermal " << t.hadrons_shth

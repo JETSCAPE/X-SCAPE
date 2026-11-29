@@ -47,6 +47,7 @@ FluidDynamics::FluidDynamics() {
   VERBOSE(8);
   eta = -99.99;
   boost_invariant_ = true;
+  hydro_freeze_out_temperature = -1.;  // unknown until the hydro sets it
   SetId("FluidDynamics");
 }
 
