@@ -526,7 +526,7 @@ void ThermalPartonSampler::sample_brick() {
   RNG::ukey_type uk_shuffle = {{}};
   uk_shuffle[0] = seeds[4];
   r123::MicroURNG<RNG> rng_shuffle(c_shuffle, uk_shuffle);
-  if (ShuffleList) {
+  if (ShuffleList && !Plist.empty()) {  // no thermal parton (no fluid): skip
     std::shuffle(&Plist[0], &Plist.back(), rng_shuffle);
   }
 
@@ -661,7 +661,7 @@ void ThermalPartonSampler::sample_3p1d(bool Cartesian_hydro) {
   RNG::ukey_type uk_shuffle = {{}};
   uk_shuffle[0] = seeds[4];
   r123::MicroURNG<RNG> rng_shuffle(c_shuffle, uk_shuffle);
-  if (ShuffleList) {
+  if (ShuffleList && !Plist.empty()) {  // no thermal parton (no fluid): skip
     std::shuffle(&Plist[0], &Plist.back(), rng_shuffle);
   }
 
@@ -815,7 +815,7 @@ void ThermalPartonSampler::sample_2p1d(double eta_max) {
   RNG::ukey_type uk_shuffle = {{}};
   uk_shuffle[0] = seeds[4];
   r123::MicroURNG<RNG> rng_shuffle(c_shuffle, uk_shuffle);
-  if (ShuffleList) {
+  if (ShuffleList && !Plist.empty()) {  // no thermal parton (no fluid): skip
     std::shuffle(&Plist[0], &Plist.back(), rng_shuffle);
   }
 
