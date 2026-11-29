@@ -658,6 +658,23 @@ void HybridHadronization::InitTask() {
       }
     }
 
+    // <thermal_partons>0: ignore the medium, as without a hydro or brick: no
+    // thermal partons and the partons propagated as in vacuum (part_prop).
+    // E.g. a vacuum p+p reference in a chain whose events may have a fluid.
+    // 1 (default): as before.
+    tinyxml2::XMLElement* thp =
+        GetXMLElement({"JetHadronization", "thermal_partons"}, false);
+    thermal_partons_ =
+        thp == nullptr ||
+        GetXMLElementInt({"JetHadronization", "thermal_partons"}, false) == 1;
+    if (!thermal_partons_) {
+      JSINFO << "HybridHadronization: <thermal_partons>0: the medium is "
+                "ignored (no thermal partons, vacuum propagation)"
+             << ((inhydro || inbrick) ? "" : "; there was none");
+      inhydro = false;
+      inbrick = false;
+    }
+
     // this is only important if a boost invariant 2+1d hydro is used
     xml_doublein =
         GetXMLElementDouble({"JetHadronization", "eta_max_boost_inv"});

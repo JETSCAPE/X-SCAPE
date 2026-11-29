@@ -63,6 +63,9 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // 0, default: off)
   double debug_string_pt_ = 0.;
   bool in_negative_pass_ = false;
+  // <thermal_partons>0: ignore the medium (no thermal partons, vacuum
+  // propagation), e.g. a vacuum p+p reference; 1 (default): as before
+  bool thermal_partons_ = true;
   // the run's totals, printed by FinishTask
   struct HybridTotals {
     long events = 0, failed = 0, failed_neg = 0, retries = 0, fakes = 0,
