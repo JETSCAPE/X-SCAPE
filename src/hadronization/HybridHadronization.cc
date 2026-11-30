@@ -782,6 +782,7 @@ void HybridHadronization::DoHadronization(
     thermal_export_.clear();
     hole_export_.clear();
     soft_export_.clear();
+    kept_export_.clear();
   }
   double energy_hadrons =
       0.;  // needed for the kinetic scaling of the negative hadrons
@@ -1172,6 +1173,7 @@ void HybridHadronization::DoHadronization(
 
   // <deposit_soft_ecut>: the soft partons (inside the fluid at the start, rest-frame energy at the exit below the cut)
   std::vector<char> soft_out(HH_shower.num(), 0);
+  std::vector<char> soft_in(HH_shower.num(), 0);  // started inside the fluid (soft_info set)
   std::vector<std::array<double, 8>> soft_info(HH_shower.num());  // t0 x0 y0 z0, E*, vx vy vz
   // checking to see if partons are inside medium, and if so then propagate all
   // partons to hypersurface! also can propagate by part_prop time
@@ -1214,6 +1216,7 @@ void HybridHadronization::DoHadronization(
                                   uz * HH_shower[i_sh].pz());
         soft_info[i_sh] = {HH_shower[i_sh].x_t(), HH_shower[i_sh].x(), HH_shower[i_sh].y(), HH_shower[i_sh].z(),
                            estar, ux, uy, uz};
+        soft_in[i_sh] = 1;
         if (estar < deposit_soft_ecut_) soft_out[i_sh] = 1;
       }
     }
@@ -1276,6 +1279,13 @@ void HybridHadronization::DoHadronization(
         total_shower_energy -= q.e();
         if (i < first_remnant) ++removed_before_remnant;
       } else {
+        if (soft_in[i]) {  // KeptExport(): a parton that started in the fluid and stays (E* >= the cut)
+          HHparton& q = HH_shower[i];
+          const auto& f = soft_info[i];
+          for (double v : {double(sample_), double(q.id()), q.e(), q.px(), q.py(), q.pz(), f[0], f[1], f[2], f[3],
+                           q.x_t(), q.x(), q.y(), q.z(), q.mass(), f[4], f[5], f[6], f[7]})
+            kept_export_.push_back(v);
+        }
         kept.add(HH_shower[i]);
       }
     }

@@ -30,6 +30,7 @@
 // (hybrid_thermal_return)
 #define HYBRID_HAS_THERMAL_EXPORT 1
 #define HYBRID_HAS_SOFT_EXPORT 1
+#define HYBRID_HAS_KEPT_EXPORT 1
 
 using namespace Jetscape;
 
@@ -64,9 +65,12 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   const std::vector<double>& ThermalExport() const { return thermal_export_; }
   const std::vector<double>& HoleExport() const { return hole_export_; }
   const std::vector<double>& SoftExport() const { return soft_export_; }
+  // KeptExport() (<deposit_soft_ecut> > 0): the positive partons that started inside the fluid and stay in Hybrid's
+  // list (E* >= the cut), the same 19 columns as SoftExport() (exit point and time, E*, the exit cell's velocity)
+  const std::vector<double>& KeptExport() const { return kept_export_; }
 
  private:
-  std::vector<double> thermal_export_, hole_export_, soft_export_;
+  std::vector<double> thermal_export_, hole_export_, soft_export_, kept_export_;
   // <deposit_soft_ecut> E > 0 (T3, hybrid_thermal_return): a positive parton that started inside the fluid (T > Tc
   // where it was handed in) and whose energy in the rest frame of the cell where it leaves the fluid is below E [GeV]
   // is taken out of Hybrid's list (SoftExport(); returned elsewhere as thermal hadrons). 0 (default): as before
