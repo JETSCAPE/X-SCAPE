@@ -71,6 +71,15 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // recombination, so no string needs repair partners (fake partons at rest); 0: the original negative pass
   // (recombination among the negative partons, string repair with fake partons at rest)
   bool negative_pass_local_ = true;
+  // Thermal partons on a 3+1D (Milne) hydro surface, both 1 by default, both 0 = the original sampling:
+  // <thermal_lab_flow>1: the surface four-velocity (u^tau, u^x, u^y, tau u^eta, as MUSIC gives it) is converted to
+  // the lab frame with the cell's eta_s, and a cell's parton number comes from its rest-frame volume u.dsigma;
+  // 0: the Milne components used as lab velocity (v_z about 0 at every eta_s for Bjorken flow, so forward cells
+  // emit mid-rapidity partons) and the number from gamma (dsigma'_0 - v.dsigma'), a factor gamma too large.
+  // <thermal_surface_tau>1: the surface element times tau (MUSIC's d3sigma_mu carry no tau, iSS multiplies it in);
+  // 0: without it (mid-rapidity cells, at large tau, get too few partons).
+  bool thermal_lab_flow_ = true;
+  bool thermal_surface_tau_ = true;
   // <neg_string_mmin>: a negative quark takes the antiquark nearest in rapidity among those giving a string of at
   // least this invariant mass [GeV] (the nearest one if none does)
   double neg_string_mmin_ = 1.0;

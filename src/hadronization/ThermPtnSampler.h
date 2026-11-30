@@ -79,6 +79,23 @@ class ThermalPartonSampler {
   }
 
   /**
+   * @brief Corrections of the 3+1D sampling (sample_3p1d, Milne surfaces); both
+   * off reproduce the original sampler.
+   *
+   * @param rest_frame_volume true: the parton number of a cell from its
+   * rest-frame volume u^mu dsigma_mu (the boosted surface element's time
+   * component); false: the original gamma (dsigma'_0 - v.dsigma'), a factor
+   * gamma too large for a time-like cell.
+   * @param surface_tau true: the surface element times the cell's tau (MUSIC's
+   * d3sigma_mu carry no tau; d^3sigma_mu = tau FULLSU_mu, as in iSS); false:
+   * the original, without it.
+   */
+  void set_surface_fixes(bool rest_frame_volume, bool surface_tau) {
+    RestFrameVolume = rest_frame_volume;
+    SurfaceTau = surface_tau;
+  }
+
+  /**
    * @brief Sets the brick dimensions.
    *
    * @param len_bri Length of the brick in fm.
@@ -347,6 +364,7 @@ class ThermalPartonSampler {
 
   // Flags
   bool SetNum, SetNumLight, SetNumStrange, ShuffleList;
+  bool RestFrameVolume = false, SurfaceTau = false;  // set_surface_fixes
 
   std::vector<std::vector<double>>
       CDFTabLight;  // Cumulative distribution for thermal light quarks
