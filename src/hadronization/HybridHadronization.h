@@ -74,6 +74,9 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   bool thermal_lab_flow_ = false;
   // <thermal_surface_tau>1: the surface elements times tau (MUSIC's d3sigma_mu carry none); 0 (default): as before
   bool thermal_surface_tau_ = false;
+  // <null_test_holes>1 (debug): Hybrid hadronizes only the negative partons and a positive copy of each (same flavour,
+  // four-momentum and creation point, no colour tags); every other parton is dropped. 0 (default): as before
+  bool null_test_holes_ = false;
   int sample_ = 0;          // the sample being hadronized (0: the event's)
   int n_frag_xml_ = 1;      // <JetHadronization><n_frag>
   bool resample_per_sample_ = true;  // <resample_per_sample>
@@ -113,7 +116,8 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          surfaces_finder = 0, remnants = 0, recoils_stripped = 0,
          extra_samples = 0, extra_failed = 0,
          hadrons = 0, hadrons_shth = 0, hadrons_neg = 0,
-         neg_strings = 0, neg_untagged = 0, neg_partons = 0;
+         neg_strings = 0, neg_untagged = 0, neg_partons = 0, null_events = 0;
+    double null_max_net = 0.;
     // the negative hadrons' energy factor, over all negative passes (every
     // sample): passes with a factor, without (factor < 0: left as they are),
     // with a factor above 1.2; sum, minimum and maximum of the factor

@@ -305,6 +305,13 @@ void HybridHadronization::InitTask() {
       JSINFO << "HybridHadronization: thermal partons with the lab flow velocity and the invariant u.dsigma "
              << (thermal_lab_flow_ ? "on" : "off") << ", surface elements times tau "
              << (thermal_surface_tau_ ? "on" : "off");
+    {
+      tinyxml2::XMLElement* e = GetXMLElement({"JetHadronization", "null_test_holes"}, false);
+      null_test_holes_ = e != nullptr && GetXMLElementInt({"JetHadronization", "null_test_holes"}, false) == 1;
+      if (null_test_holes_)
+        JSINFO << "HybridHadronization: NULL TEST (<null_test_holes>1): only the negative partons and a positive "
+                  "copy of each are hadronized";
+    }
     tinyxml2::XMLElement* nsm =
         GetXMLElement({"JetHadronization", "neg_string_mmin"}, false);
     if (nsm != nullptr)
@@ -817,6 +824,7 @@ void HybridHadronization::DoHadronization(
   int first_remnant = std::numeric_limits<int>::max();
   // sort positive partons into HH_shower and negative partons from LBT to
   // neg_ptns
+  double null_sum[4] = {0., 0., 0., 0.};  // <null_test_holes>: net four-momentum handed in
   for (unsigned int ishower = 0; ishower < shower.size(); ++ishower) {
     const bool is_remnant_list = with_remnants && ishower + 1 == shower.size();
     if (is_remnant_list) {
@@ -850,6 +858,22 @@ void HybridHadronization::DoHadronization(
         ++totals_.recoils_stripped;
       }
 
+      if (null_test_holes_) {
+        // <null_test_holes>1: only the negative partons and a positive copy of each (same flavour, four-momentum,
+        // creation point; untagged as LBT hands its recoils over): the medium got nothing from the jet
+        if (shower.at(ishower).at(ipart)->pstat() > -1) continue;
+        HHparton copy = sh_parton;
+        copy.col(0);
+        copy.acol(0);
+        HH_shower.add(copy);
+        total_shower_energy += copy.e();
+        null_sum[0] += copy.e(); null_sum[1] += copy.px(); null_sum[2] += copy.py(); null_sum[3] += copy.pz();
+        neg_ptns.add(sh_parton);
+        total_shower_energy_neg += neg_ptns[neg_ptns.num() - 1].e();
+        null_sum[0] -= sh_parton.e(); null_sum[1] -= sh_parton.px(); null_sum[2] -= sh_parton.py();
+        null_sum[3] -= sh_parton.pz();
+        continue;
+      }
       if (shower.at(ishower).at(ipart)->pstat() > -1) {
         HH_shower.add(sh_parton);
         total_shower_energy += HH_shower[HH_shower.num() - 1].e();
@@ -865,6 +889,11 @@ void HybridHadronization::DoHadronization(
   }
   if (with_remnants) {
     shower.pop_back();  // the caller's shower list as it came in
+  }
+  if (null_test_holes_) {
+    totals_.null_events += (sample_ == 0);
+    for (int k = 0; k < 4; ++k)
+      totals_.null_max_net = std::max(totals_.null_max_net, std::abs(null_sum[k]));
   }
   parton_collection neg_ptns_in = neg_ptns;  // HoleExport(): positions as handed in
 
@@ -1689,6 +1718,10 @@ void HybridHadronization::FinishTask() {
          << " GeV), extra samples " << t.extra_samples << " (not hadronized "
          << t.extra_failed << "), beam remnants " << t.remnants
          << ", recoils without colour " << t.recoils_stripped;
+  if (null_test_holes_)
+    JSINFO << "HybridHadronization:   null test (<null_test_holes>1): " << t.null_events
+           << " events of holes and their positive copies only; largest |net E, px, py, pz| handed in "
+           << t.null_max_net << " GeV";
   JSINFO << "HybridHadronization:   hadrons " << t.hadrons << " ("
          << t.hadrons / n << " per event, shower-thermal " << t.hadrons_shth
          << "), negative hadrons " << t.hadrons_neg;

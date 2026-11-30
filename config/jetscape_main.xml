@@ -957,6 +957,8 @@
        <thermal_lab_flow>0</thermal_lab_flow>
        <!-- hybrid only: 1 = the surface elements times tau (MUSIC's d3sigma_mu carry none; iSS multiplies by tau); 0 = as before -->
        <thermal_surface_tau>0</thermal_surface_tau>
+       <!-- hybrid only, debug: 1 = null test, only the negative partons and a positive copy of each (same flavour, four-momentum, creation point, untagged) are hadronized; 0 = as before -->
+       <null_test_holes>0</null_test_holes>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>
