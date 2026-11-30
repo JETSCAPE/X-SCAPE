@@ -23,7 +23,11 @@
 
 #include <cmath>
 #include <random>
+#include <string>
 #include <vector>
+
+// ThermalExport(), HoleExport(), <negative_pass_content>, <negative_pass_own_stream> (hybrid_thermal_return)
+#define HYBRID_HAS_THERMAL_EXPORT 1
 
 using namespace Jetscape;
 
@@ -42,7 +46,28 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   void BeginSample(int k) override;
   void EndSamples() override;
 
+  // The event's medium partons, all fragmentation samples (hybrid_thermal_return). Flat rows,
+  // ThermalExportCols / HoleExportCols columns each.
+  // ThermalExport(): the thermal partons the positive pass used, and its recombination extra partons:
+  //   sample, kind (1 string partner, 2 recombination partner, 3 recombination extra parton), pid,
+  //   E, px, py, pz, t, x, y, z (lab, where it was sampled on the surface / made), mass, status
+  // HoleExport(): the negative partons handed to Hybrid (LBT's holes):
+  //   sample, pid, E, px, py, pz, t0, x0, y0, z0 (as handed in), t, x, y, z (free-streamed to Tc), mass
+  static constexpr int ThermalExportCols = 13;
+  static constexpr int HoleExportCols = 15;
+  const std::vector<double>& ThermalExport() const { return thermal_export_; }
+  const std::vector<double>& HoleExport() const { return hole_export_; }
+
  private:
+  std::vector<double> thermal_export_, hole_export_;
+  // <negative_pass_content> what Hybrid's own negative pass hadronizes: "all" (default: LBT's holes, the
+  // thermal holes, the recombination extras), "lbt" (LBT's holes only; the energy factor then balances
+  // them alone), "none" (no negative pass)
+  std::string negative_pass_content_ = "all";
+  // <negative_pass_own_stream>1: the negative pass draws from its own random streams (Hybrid's and
+  // Pythia's, seeded from the positive stream's state, which is restored afterwards), so the positive
+  // hadrons do not depend on the negative pass; 0 (default): one stream, as before
+  bool negative_pass_own_stream_ = false;
   int sample_ = 0;          // the sample being hadronized (0: the event's)
   int n_frag_xml_ = 1;      // <JetHadronization><n_frag>
   bool resample_per_sample_ = true;  // <resample_per_sample>

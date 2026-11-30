@@ -275,6 +275,25 @@ void HybridHadronization::InitTask() {
     negative_pass_local_ =
         npl == nullptr ||
         GetXMLElementInt({"JetHadronization", "negative_pass_local"}, false) == 1;
+    tinyxml2::XMLElement* npc =
+        GetXMLElement({"JetHadronization", "negative_pass_content"}, false);
+    if (npc != nullptr && npc->GetText() != nullptr) {
+      std::string v = npc->GetText();
+      v.erase(0, v.find_first_not_of(" \t\n"));
+      v.erase(v.find_last_not_of(" \t\n") + 1);
+      if (v != "all" && v != "lbt" && v != "none")
+        throw std::runtime_error("HybridHadronization: <negative_pass_content> is all, lbt or none, not '" +
+                                 v + "'");
+      negative_pass_content_ = v;
+    }
+    tinyxml2::XMLElement* nos =
+        GetXMLElement({"JetHadronization", "negative_pass_own_stream"}, false);
+    negative_pass_own_stream_ =
+        nos != nullptr &&
+        GetXMLElementInt({"JetHadronization", "negative_pass_own_stream"}, false) == 1;
+    if (negative_pass_content_ != "all" || negative_pass_own_stream_)
+      JSINFO << "HybridHadronization: negative pass content " << negative_pass_content_
+             << (negative_pass_own_stream_ ? ", own random streams" : "");
     tinyxml2::XMLElement* nsm =
         GetXMLElement({"JetHadronization", "neg_string_mmin"}, false);
     if (nsm != nullptr)
@@ -713,6 +732,10 @@ void HybridHadronization::DoHadronization(
     vector<vector<shared_ptr<Parton>>>& shower,
     vector<shared_ptr<Hadron>>& hOut, vector<shared_ptr<Parton>>& pOut) {
   number_p_fake = 0;  // reset counter for the number of fake partons
+  if (sample_ == 0) {  // the event's first (or only) fragmentation sample
+    thermal_export_.clear();
+    hole_export_.clear();
+  }
   double energy_hadrons =
       0.;  // needed for the kinetic scaling of the negative hadrons
 
@@ -832,6 +855,7 @@ void HybridHadronization::DoHadronization(
   if (with_remnants) {
     shower.pop_back();  // the caller's shower list as it came in
   }
+  parton_collection neg_ptns_in = neg_ptns;  // HoleExport(): positions as handed in
 
   // sample thermal partons, brick or hydro hypersurface
   // checking to see if we need to sample thermal partons, if either in brick or
@@ -1124,6 +1148,14 @@ void HybridHadronization::DoHadronization(
     // neg_ptns[i_sh].x_t();
   }
 
+  for (int i = 0; i < neg_ptns.num(); ++i) {  // HoleExport()
+    HHparton& q = neg_ptns[i];
+    HHparton& q0 = neg_ptns_in[i];
+    for (double v : {double(sample_), double(q.id()), q.e(), q.px(), q.py(), q.pz(), q0.x_t(), q0.x(),
+                     q0.y(), q0.z(), q.x_t(), q.x(), q.y(), q.z(), q.mass()})
+      hole_export_.push_back(v);
+  }
+
   /*for(int i=0; i<HH_thermal.num(); i++){
     std::cout << HH_thermal[i].id() << "," << HH_thermal[i].x_t() << "," <<
   HH_thermal[i].x()
@@ -1160,18 +1192,40 @@ void HybridHadronization::DoHadronization(
         pythia.init();
       }
 
+      // ThermalExport(): the thermal partons the positive pass used (flags as it left them) and its
+      // recombination extra partons
+      for (int i = 0; i < HH_thermal.num(); ++i) {
+        HHparton& q = HH_thermal[i];
+        if (!q.is_used())
+          continue;
+        for (double v : {double(sample_), q.used_reco() ? 2. : 1., double(q.id()), q.e(), q.px(), q.py(),
+                         q.pz(), q.x_t(), q.x(), q.y(), q.z(), q.mass(), double(q.status())})
+          thermal_export_.push_back(v);
+      }
+      for (int i = 0; i < HH_recomb_extrapartons.num(); ++i) {
+        HHparton& q = HH_recomb_extrapartons[i];
+        for (double v : {double(sample_), 3., double(q.id()), q.e(), q.px(), q.py(), q.pz(), q.x_t(), q.x(),
+                         q.y(), q.z(), q.mass(), double(q.status())})
+          thermal_export_.push_back(v);
+      }
+      if (negative_pass_content_ == "none")
+        HH_shower.clear();  // <negative_pass_content> none: no negative pass
+
       // add holes left by used thermal partons to HH_shower
+      // (<negative_pass_content> lbt / none: not; they are returned elsewhere)
       for (int i = 0; i < HH_thermal.num(); ++i) {
         if (HH_thermal[i].is_used()) {
           HH_thermal[i].is_used(false);
-          HH_shower.add(HH_thermal[i]);
+          if (negative_pass_content_ == "all")
+            HH_shower.add(HH_thermal[i]);
         }
       }
 
       // add Extrapartons from recomb() of hadrons to HH_shower of negative
       // partons
       for (int i = 0; i < HH_recomb_extrapartons.num(); ++i) {
-        HH_shower.add(HH_recomb_extrapartons[i]);
+        if (negative_pass_content_ == "all")
+          HH_shower.add(HH_recomb_extrapartons[i]);
       }
 
       if (HH_shower.num() != 0) {
@@ -1203,6 +1257,20 @@ void HybridHadronization::DoHadronization(
       continue;
     }  // attempting to handle events/configurations with 0 partons will result
        // in a crash
+
+    // <negative_pass_own_stream>1: the negative pass on its own streams, seeded from the positive
+    // stream's state; both positive streams are restored after the pass
+    std::mt19937_64 eng_saved;
+    Pythia8::RndmState pyrndm_saved;
+    const bool own_stream = pos_ptn == 0 && negative_pass_own_stream_;
+    if (own_stream) {
+      eng_saved = eng;
+      pyrndm_saved = pythia.rndm.getState();
+      std::mt19937_64 mix = eng;
+      const unsigned long long s = mix() ^ 0x9E3779B97F4A7C15ULL;
+      eng.seed(s);
+      pythia.rndm.init(int(s % 900000000ULL) + 1);
+    }
 
     int attempt_num = 0;
     bool run_successfully = false;
@@ -1438,9 +1506,12 @@ void HybridHadronization::DoHadronization(
     // conserved when subtracting negative hadrons from the positive ones
     if (pos_ptn == 0) {
       if (HH_hadrons.num() > 0) {
+        // <negative_pass_content> lbt: the negative hadrons carry LBT's holes' energy alone
+        const double shower_e = negative_pass_content_ == "lbt"
+                                    ? energy_hadrons - total_shower_energy_neg
+                                    : total_shower_energy - total_shower_energy_neg;
         const double f = scale_kinematics_negative_hadrons(
-            HH_hadrons, total_shower_energy - total_shower_energy_neg,
-            energy_hadrons, scale_negative_hadrons_);
+            HH_hadrons, shower_e, energy_hadrons, scale_negative_hadrons_);
         if (f < 0.) {
           ++totals_.neg_scale_skipped;
         } else {
@@ -1493,6 +1564,10 @@ void HybridHadronization::DoHadronization(
     if (pythia_decays == "off") {
       pythia.readString("HadronLevel:Decay = off");
       pythia.init();
+    }
+    if (own_stream) {  // the positive streams as they were before the negative pass
+      eng = eng_saved;
+      pythia.rndm.setState(pyrndm_saved);
     }
   }
   ++totals_.events;

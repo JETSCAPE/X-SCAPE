@@ -949,6 +949,10 @@
        <!-- hybrid only: 1 = the negative partons (holes, thermal holes) are strung among themselves before the negative pass, each quark with an antiquark nearby in rapidity (string mass at least neg_string_mmin GeV), gluons in the nearest string, and the pass runs without recombination, so no fake partons at rest are needed; every thermal hole is hadronized (the original pass drops the holes of thermal partons used in the positive pass's recombination); 0 = the original negative pass (recombination among the holes, string repair with fake partons at rest, which hands energy between strings and makes hard negative hadrons) -->
        <negative_pass_local>1</negative_pass_local>
        <neg_string_mmin>1.0</neg_string_mmin>
+       <!-- hybrid only (hybrid_thermal_return): what the negative pass hadronizes: all = LBT's holes, the thermal holes and the recombination extras (as before); lbt = LBT's holes only (the energy factor then balances them alone; the thermal partners are returned elsewhere); none = no negative pass -->
+       <negative_pass_content>all</negative_pass_content>
+       <!-- hybrid only: 1 = the negative pass draws from its own random streams (seeded from the positive stream's state, which is restored after it), so the positive hadrons do not depend on the negative pass; 0 = one stream, as before -->
+       <negative_pass_own_stream>0</negative_pass_own_stream>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>
