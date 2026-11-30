@@ -63,6 +63,16 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // 0, default: off)
   double debug_string_pt_ = 0.;
   bool in_negative_pass_ = false;
+  // <debug_bookkeeping>1: log every input parton of the negative pass (hole, thermal hole with its use in the
+  // positive pass, recombination extra; HybridNegInput) and every baryon stringprep() forms from a junction
+  // (HybridJunctionBaryon); prints only (diagnostic; 0, default: off)
+  bool debug_bookkeeping_ = false;
+  // <junction_baryon_mmax> (GeV): a junction whose three legs are all shared with other junctions is cut out of
+  // the network in stringprep() by splitting the gluon next to it on each leg; the three quarks next to it
+  // become one baryon with their invariant mass (no Wigner or distance check), as before, only up to this mass;
+  // heavier, they go to Pythia as a junction with three one-quark legs (a Y-shaped string). <= 0: always a
+  // baryon (the original)
+  double junction_baryon_mmax_ = 2.0;
   // <thermal_partons>0: ignore the medium (no thermal partons, vacuum
   // propagation), e.g. a vacuum p+p reference; 1 (default): as before
   bool thermal_partons_ = true;
@@ -91,7 +101,8 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          surfaces_finder = 0, remnants = 0, recoils_stripped = 0,
          extra_samples = 0, extra_failed = 0,
          hadrons = 0, hadrons_shth = 0, hadrons_neg = 0,
-         neg_strings = 0, neg_untagged = 0, neg_partons = 0;
+         neg_strings = 0, neg_untagged = 0, neg_partons = 0,
+         junction_baryons = 0, junction_strings = 0;
     // the negative hadrons' energy factor, over all negative passes (every
     // sample): passes with a factor, without (factor < 0: left as they are),
     // with a factor above 1.2; sum, minimum and maximum of the factor

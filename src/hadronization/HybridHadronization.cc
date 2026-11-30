@@ -264,6 +264,21 @@ void HybridHadronization::InitTask() {
     if (debug_string_pt_ > 0.)
       JSINFO << "HybridHadronization: string diagnostic for hadrons above "
              << debug_string_pt_ << " GeV at |eta| < 1 (HybridStringDebug)";
+    debug_bookkeeping_ =
+        GetXMLElement({"JetHadronization", "debug_bookkeeping"}, false) != nullptr &&
+        GetXMLElementInt({"JetHadronization", "debug_bookkeeping"}, false) == 1;
+    if (debug_bookkeeping_)
+      JSINFO << "HybridHadronization: <debug_bookkeeping>1: logging the negative pass's input partons "
+                "(HybridNegInput) and the junction baryons (HybridJunctionBaryon)";
+    tinyxml2::XMLElement* jbm =
+        GetXMLElement({"JetHadronization", "junction_baryon_mmax"}, false);
+    if (jbm != nullptr)
+      jbm->QueryDoubleText(&junction_baryon_mmax_);
+    if (junction_baryon_mmax_ > 0.)
+      JSINFO << "HybridHadronization: junctions with all three legs shared: one baryon up to "
+             << junction_baryon_mmax_ << " GeV, heavier a Y-shaped string in Pythia";
+    else
+      JSINFO << "HybridHadronization: junctions with all three legs shared: always one baryon (original)";
     tinyxml2::XMLElement* snh =
         GetXMLElement({"JetHadronization", "scale_negative_hadrons"}, false);
     scale_negative_hadrons_ =
@@ -1206,6 +1221,18 @@ void HybridHadronization::DoHadronization(
         HH_shower.add(HH_recomb_extrapartons[i]);
       }
 
+      if (debug_bookkeeping_) {  // kind h: hole (neg_ptns), t: thermal hole (reco 1: used in recombination,
+                                 // 0: as a string end), x: recombination extra
+        const int nh = neg_ptns.num(), nx = HH_recomb_extrapartons.num(), n = HH_shower.num();
+        for (int i = 0; i < n; ++i) {
+          const char kind = (i < nh) ? 'h' : ((i >= n - nx) ? 'x' : 't');
+          JSINFO << "HybridNegInput event " << totals_.events - sample_ << " sample " << sample_ << " kind "
+                 << kind << " reco " << int(HH_shower[i].used_reco()) << " fake "
+                 << int(HH_shower[i].is_fakeparton()) << " id " << HH_shower[i].id() << " p "
+                 << HH_shower[i].e() << " " << HH_shower[i].px() << " " << HH_shower[i].py() << " "
+                 << HH_shower[i].pz();
+        }
+      }
       if (HH_shower.num() != 0) {
         th_recofactor = 0.;  // killing thermal + negative parton recombination.
         maxB_level = -1;  // disable baryon recombination for negative partons
@@ -1598,6 +1625,8 @@ void HybridHadronization::EndSamples() {
     totals_.neg_scale_sum = t.neg_scale_sum;
     totals_.neg_scale_min = t.neg_scale_min;
     totals_.neg_scale_max = t.neg_scale_max;
+    totals_.junction_baryons = t.junction_baryons;
+    totals_.junction_strings = t.junction_strings;
     in_extra_samples_ = false;
   }
   sample_ = 0;
@@ -1631,6 +1660,9 @@ void HybridHadronization::FinishTask() {
          << (t.neg_scale_n ? t.neg_scale_min : 0.) << ", max "
          << t.neg_scale_max << ", above 1.2 in " << t.neg_scale_above
          << "; none (factor < 0) in " << t.neg_scale_skipped;
+  JSINFO << "HybridHadronization:   junctions with all three legs shared (all samples): " << t.junction_baryons
+         << " made one baryon, " << t.junction_strings << " a Y-shaped string (<junction_baryon_mmax> "
+         << junction_baryon_mmax_ << " GeV)";
   if (negative_pass_local_)
     JSINFO << "HybridHadronization:   local negative pass: " << t.neg_partons
            << " negative partons, " << t.neg_strings << " strings among them, "
@@ -8904,6 +8936,29 @@ void HybridHadronization::stringprep(parton_collection& SP_remnants,
 
   // force recombine baryons in Recombearly1
   for (int irb = 0; irb < Recombearly1.size(); irb++) {
+    if (junction_baryon_mmax_ > 0. && Recombearly1.at(irb).size() == 3) {
+      double e = 0., px = 0., py = 0., pz = 0.;
+      for (int k = 0; k < 3; ++k) {
+        e += Recombearly1.at(irb)[k].e();
+        px += Recombearly1.at(irb)[k].px();
+        py += Recombearly1.at(irb)[k].py();
+        pz += Recombearly1.at(irb)[k].pz();
+      }
+      const double m = std::sqrt(std::max(0., e * e - px * px - py * py - pz * pz));
+      if (m > junction_baryon_mmax_) {  // <junction_baryon_mmax>: a Y-shaped string with one-quark legs
+        vector<vector<HHparton>> legs;
+        for (int k = 0; k < 3; ++k)
+          legs.push_back(vector<HHparton>(1, Recombearly1.at(irb)[k]));
+        Singlejunction1.push_back(legs);
+        ++totals_.junction_strings;
+        if (debug_bookkeeping_)
+          JSINFO << "HybridJunctionString pass " << (in_negative_pass_ ? "neg" : "pos") << " event "
+                 << totals_.events - sample_ << " sample " << sample_ << " m " << m << " p " << e << " " << px
+                 << " " << py << " " << pz;
+        continue;
+      }
+    }
+    ++totals_.junction_baryons;
     double hbac2 = hbarc * hbarc;
 
     FourVector Pbaryon;
@@ -9041,6 +9096,15 @@ void HybridHadronization::stringprep(parton_collection& SP_remnants,
     set_baryon_id(tempobject, formedhadron);
 
     formedhadron.is_shth(thermal_parton_junction[irb]);
+    if (debug_bookkeeping_) {
+      int nth = 0;
+      for (int k = 0; k < 3; ++k) nth += Recombearly1.at(irb)[k].is_thermal() ? 1 : 0;
+      JSINFO << "HybridJunctionBaryon pass " << (in_negative_pass_ ? "neg" : "pos") << " event "
+             << totals_.events - sample_ << " sample " << sample_ << " n " << Recombearly1.at(irb).size()
+             << " thermal " << nth << " shth " << thermal_parton_junction[irb] << " id " << formedhadron.id()
+             << " m " << formedhadron.mass() << " p " << Pbaryon.t() << " " << Pbaryon.x() << " "
+             << Pbaryon.y() << " " << Pbaryon.z();
+    }
 
     // need to add the hadron to the collection
     HH_hadrons.add(formedhadron);
