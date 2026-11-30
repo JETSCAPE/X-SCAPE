@@ -953,12 +953,11 @@
        <negative_pass_content>all</negative_pass_content>
        <!-- hybrid only: 1 = the negative pass draws from its own random streams (seeded from the positive stream's state, which is restored after it), so the positive hadrons do not depend on the negative pass; 0 = one stream, as before -->
        <negative_pass_own_stream>0</negative_pass_own_stream>
-       <!-- hybrid only (hybrid_thermal_return), thermal partons on a Milne (tau, eta_s) surface: 1 = the sampler boosts with the lab flow velocity (MUSIC's u^mu is Milne) and weights a cell by the invariant u.dsigma; 0 = as before -->
-       <thermal_lab_flow>0</thermal_lab_flow>
-       <!-- hybrid only: 1 = the surface elements times tau (MUSIC's d3sigma_mu carry none; iSS multiplies by tau); 0 = as before -->
-       <thermal_surface_tau>0</thermal_surface_tau>
        <!-- hybrid only, debug: 1 = null test, only the negative partons and a positive copy of each (same flavour, four-momentum, creation point, untagged) are hadronized; 0 = as before -->
        <null_test_holes>0</null_test_holes>
+       <!-- hybrid only, thermal partons on a 3+1D (Milne) hydro surface; both 0 = the original sampling. thermal_lab_flow: 1 = the surface four-velocity (u^tau, u^x, u^y, tau u^eta, as MUSIC gives it) is converted to the lab frame with the cell's eta_s and a cell's parton number comes from its rest-frame volume u.dsigma; 0 = the Milne components used as lab velocity (v_z about 0 at every eta_s for Bjorken flow, so forward cells emit mid-rapidity partons) and the number times an extra gamma. thermal_surface_tau: 1 = the surface element times tau (MUSIC's d3sigma_mu carry no tau; iSS multiplies it in); 0 = without it -->
+       <thermal_lab_flow>1</thermal_lab_flow>
+       <thermal_surface_tau>1</thermal_surface_tau>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>

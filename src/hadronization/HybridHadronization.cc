@@ -294,17 +294,6 @@ void HybridHadronization::InitTask() {
     if (negative_pass_content_ != "all" || negative_pass_own_stream_)
       JSINFO << "HybridHadronization: negative pass content " << negative_pass_content_
              << (negative_pass_own_stream_ ? ", own random streams" : "");
-    // <thermal_lab_flow>, <thermal_surface_tau> (hybrid_thermal_return): the thermal partons on a Milne
-    // (tau, eta_s) surface; both 0 (default): as before
-    for (auto& sw : {std::make_pair("thermal_lab_flow", &thermal_lab_flow_),
-                     std::make_pair("thermal_surface_tau", &thermal_surface_tau_)}) {
-      tinyxml2::XMLElement* e = GetXMLElement({"JetHadronization", sw.first}, false);
-      *sw.second = e != nullptr && GetXMLElementInt({"JetHadronization", sw.first}, false) == 1;
-    }
-    if (thermal_lab_flow_ || thermal_surface_tau_)
-      JSINFO << "HybridHadronization: thermal partons with the lab flow velocity and the invariant u.dsigma "
-             << (thermal_lab_flow_ ? "on" : "off") << ", surface elements times tau "
-             << (thermal_surface_tau_ ? "on" : "off");
     {
       tinyxml2::XMLElement* e = GetXMLElement({"JetHadronization", "null_test_holes"}, false);
       null_test_holes_ = e != nullptr && GetXMLElementInt({"JetHadronization", "null_test_holes"}, false) == 1;
@@ -312,6 +301,22 @@ void HybridHadronization::InitTask() {
         JSINFO << "HybridHadronization: NULL TEST (<null_test_holes>1): only the negative partons and a positive "
                   "copy of each are hadronized";
     }
+    tinyxml2::XMLElement* tlf =
+        GetXMLElement({"JetHadronization", "thermal_lab_flow"}, false);
+    thermal_lab_flow_ =
+        tlf == nullptr ||
+        GetXMLElementInt({"JetHadronization", "thermal_lab_flow"}, false) == 1;
+    tinyxml2::XMLElement* tst =
+        GetXMLElement({"JetHadronization", "thermal_surface_tau"}, false);
+    thermal_surface_tau_ =
+        tst == nullptr ||
+        GetXMLElementInt({"JetHadronization", "thermal_surface_tau"}, false) == 1;
+    JSINFO << "HybridHadronization: thermal partons on a 3+1D surface: "
+           << (thermal_lab_flow_
+                   ? "lab flow velocity, number from the rest-frame volume"
+                   : "Milne flow components as lab velocity, number times gamma (original)")
+           << "; surface element "
+           << (thermal_surface_tau_ ? "times tau" : "without tau (original)");
     tinyxml2::XMLElement* nsm =
         GetXMLElement({"JetHadronization", "neg_string_mmin"}, false);
     if (nsm != nullptr)
@@ -1012,6 +1017,20 @@ void HybridHadronization::DoHadronization(
       // Preallocate memory for surface
       surface.reserve(surface_cells.size());
       for (const auto& cell_info : surface_cells) {
+        // the cell's flow velocity: <thermal_lab_flow>1 converts the Milne four-velocity (u^tau, u^x, u^y,
+        // tau u^eta) to the lab frame with the cell's eta_s (the sampler converts position and dsigma the same way)
+        // (the original expressions, in the surface's own precision, unless converted)
+        double vx = cell_info.umu[1] / cell_info.umu[0];
+        double vy = cell_info.umu[2] / cell_info.umu[0];
+        double vz = cell_info.umu[3] / cell_info.umu[0];
+        if (thermal_lab_flow_ && !boost_invariant && !Cartesian_hydro) {
+          const double ch = std::cosh(cell_info.eta), sh = std::sinh(cell_info.eta);
+          const double u_t = cell_info.umu[0] * ch + cell_info.umu[3] * sh;
+          const double u_z = cell_info.umu[0] * sh + cell_info.umu[3] * ch;
+          vx = cell_info.umu[1] / u_t;
+          vy = cell_info.umu[2] / u_t;
+          vz = u_z / u_t;
+        }
         std::vector<double> cell = {
             cell_info.tau,
             cell_info.x,
@@ -1022,23 +1041,10 @@ void HybridHadronization::DoHadronization(
             cell_info.d3sigma_mu[2],
             cell_info.d3sigma_mu[3],
             cell_info.temperature,
-            cell_info.umu[1] / cell_info.umu[0],  // vx
-            cell_info.umu[2] / cell_info.umu[0],  // vy
-            cell_info.umu[3] / cell_info.umu[0]   // vz
+            vx,
+            vy,
+            vz
         };
-        if (!Cartesian_hydro && thermal_surface_tau_) {
-          // MUSIC's d3sigma_mu carry no factor tau (iSS: V = tau (u0 ds0 + u1 ds1 + u2 ds2 + u3 ds3 / tau))
-          for (int k = 4; k < 8; ++k) cell[k] *= cell_info.tau;
-        }
-        if (!Cartesian_hydro && thermal_lab_flow_) {
-          // MUSIC's u^mu is Milne (u^tau, u^x, u^y, tau u^eta): the lab velocity for the sampler's boost
-          const double ch = std::cosh(cell_info.eta), sh = std::sinh(cell_info.eta);
-          const double ut = ch * cell_info.umu[0] + sh * cell_info.umu[3];
-          const double uz = sh * cell_info.umu[0] + ch * cell_info.umu[3];
-          cell[9] = cell_info.umu[1] / ut;
-          cell[10] = cell_info.umu[2] / ut;
-          cell[11] = uz / ut;
-        }
         surface.emplace_back(std::move(cell));
       }
       if (use_cache)
@@ -1054,7 +1060,8 @@ void HybridHadronization::DoHadronization(
         rand_seed == 0 ? 0u : rand_seed + (unsigned int)totals_.samplings,
         hydro_Tc);
     part_samp.set_hypersurface(surf);
-    part_samp.set_invariant_dsigma_u(thermal_lab_flow_);
+    // 3+1D only (sample_3p1d); the 2+1D and brick samplers are unchanged
+    part_samp.set_surface_fixes(thermal_lab_flow_, thermal_surface_tau_);
     if (boost_invariant) {
       part_samp.sample_2p1d(eta_max_boost_inv);
     } else {

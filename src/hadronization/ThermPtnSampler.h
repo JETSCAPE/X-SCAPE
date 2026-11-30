@@ -79,10 +79,21 @@ class ThermalPartonSampler {
   }
 
   /**
-   * @brief sample_3p1d: the cell's weight u.dsigma as the rest-frame dsigma_0 (invariant) instead of
-   * gamma dsigma'_0 - v.dsigma' (default false: as before).
+   * @brief Corrections of the 3+1D sampling (sample_3p1d, Milne surfaces); both
+   * off reproduce the original sampler.
+   *
+   * @param rest_frame_volume true: the parton number of a cell from its
+   * rest-frame volume u^mu dsigma_mu (the boosted surface element's time
+   * component); false: the original gamma (dsigma'_0 - v.dsigma'), a factor
+   * gamma too large for a time-like cell.
+   * @param surface_tau true: the surface element times the cell's tau (MUSIC's
+   * d3sigma_mu carry no tau; d^3sigma_mu = tau FULLSU_mu, as in iSS); false:
+   * the original, without it.
    */
-  void set_invariant_dsigma_u(bool on) { invariant_dsigma_u = on; }
+  void set_surface_fixes(bool rest_frame_volume, bool surface_tau) {
+    RestFrameVolume = rest_frame_volume;
+    SurfaceTau = surface_tau;
+  }
 
   /**
    * @brief Sets the brick dimensions.
@@ -353,7 +364,7 @@ class ThermalPartonSampler {
 
   // Flags
   bool SetNum, SetNumLight, SetNumStrange, ShuffleList;
-  bool invariant_dsigma_u = false;
+  bool RestFrameVolume = false, SurfaceTau = false;  // set_surface_fixes
 
   std::vector<std::vector<double>>
       CDFTabLight;  // Cumulative distribution for thermal light quarks
@@ -405,4 +416,4 @@ double getClosestCachedTemp(const Cache& cache, double targetTemp) {
   return closestTemp;
 }
 
-#endif  // THERMPTNSAMPLER_H
+#endif  // THERMPTNSAMPLER_H
