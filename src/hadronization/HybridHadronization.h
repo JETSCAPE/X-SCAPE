@@ -131,8 +131,8 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          extra_samples = 0, extra_failed = 0,
          hadrons = 0, hadrons_shth = 0, hadrons_neg = 0,
          neg_strings = 0, neg_untagged = 0, neg_partons = 0, null_events = 0, soft_n = 0, soft_inside = 0,
-         soft_considered = 0;
-    double soft_e = 0., soft_e_considered = 0.;
+         soft_considered = 0, liquefier_skipped = 0;
+    double soft_e = 0., soft_e_considered = 0., liquefier_skipped_e = 0.;
     double null_max_net = 0.;
     // the negative hadrons' energy factor, over all negative passes (every
     // sample): passes with a factor, without (factor < 0: left as they are),

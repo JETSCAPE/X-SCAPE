@@ -846,6 +846,16 @@ void HybridHadronization::DoHadronization(
       totals_.remnants += shower.at(ishower).size();
     }
     for (unsigned int ipart = 0; ipart < shower.at(ishower).size(); ++ipart) {
+      {
+        // the liquefier's partons (-11 absorbed, -13 missing momentum, -17 absorbed holes) went to the second
+        // hydro: not hadronized here (as in iColoredHadronization); counted (every fragmentation sample)
+        const int ps = shower.at(ishower).at(ipart)->pstat();
+        if (ps == -11 || ps == -13 || ps == -17) {
+          ++totals_.liquefier_skipped;
+          totals_.liquefier_skipped_e += shower.at(ishower).at(ipart)->e();
+          continue;
+        }
+      }
       HHparton sh_parton;
       sh_parton.is_shower(true);
       sh_parton.id(shower.at(ishower).at(ipart)->pid());
@@ -1773,6 +1783,9 @@ void HybridHadronization::FinishTask() {
          << " GeV), extra samples " << t.extra_samples << " (not hadronized "
          << t.extra_failed << "), beam remnants " << t.remnants
          << ", recoils without colour " << t.recoils_stripped;
+  if (t.liquefier_skipped)
+    JSINFO << "HybridHadronization:   liquefier partons skipped (pstat -11, -13, -17; all samples): "
+           << t.liquefier_skipped << ", energy " << t.liquefier_skipped_e << " GeV";
   if (deposit_soft_ecut_ > 0.)
     JSINFO << "HybridHadronization:   soft partons (<deposit_soft_ecut> " << deposit_soft_ecut_ << " GeV): "
            << t.soft_n << " of " << t.soft_considered << " positive partons (" << t.soft_inside
