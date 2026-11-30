@@ -821,6 +821,16 @@ void HybridHadronization::DoHadronization(
       totals_.remnants += shower.at(ishower).size();
     }
     for (unsigned int ipart = 0; ipart < shower.at(ishower).size(); ++ipart) {
+      {
+        // the liquefier's partons (-11 absorbed, -13 missing momentum, -17 absorbed holes) went to the second
+        // hydro: not hadronized here (as in iColoredHadronization); counted (every fragmentation sample)
+        const int ps = shower.at(ishower).at(ipart)->pstat();
+        if (ps == -11 || ps == -13 || ps == -17) {
+          ++totals_.liquefier_skipped;
+          totals_.liquefier_skipped_e += shower.at(ishower).at(ipart)->e();
+          continue;
+        }
+      }
       HHparton sh_parton;
       sh_parton.is_shower(true);
       sh_parton.id(shower.at(ishower).at(ipart)->pid());
@@ -1248,6 +1258,18 @@ void HybridHadronization::DoHadronization(
          // negative partons
     }
     if (HH_shower.num() == 0) {
+      if (pos_ptn == 1) {
+        // a positive pass without partons borrows no thermal partons; its
+        // attempt loop, which resets their flags, is skipped. Reset the flags
+        // here, or those left by the last negative pass (all used) would turn
+        // the whole thermal list into thermal holes in this negative pass.
+        ++totals_.empty_positive;
+        for (int i = 0; i < HH_thermal.num(); ++i) {
+          HH_thermal[i].is_used(false);
+          HH_thermal[i].used_reco(false);
+          HH_thermal[i].used_str(false);
+        }
+      }
       th_recofactor = tmp_threco;
       maxB_level = tmp_maxB_level;
       if (neg_sh_recofactor_store >= 0.) {
@@ -1500,7 +1522,9 @@ void HybridHadronization::DoHadronization(
         const double f = scale_kinematics_negative_hadrons(
             HH_hadrons, total_shower_energy - total_shower_energy_neg,
             energy_hadrons, scale_negative_hadrons_);
-        if (f < 0.) {
+        if (!std::isfinite(f)) {
+          ++totals_.neg_scale_nonfinite;
+        } else if (f < 0.) {
           ++totals_.neg_scale_skipped;
         } else {
           ++totals_.neg_scale_n;
@@ -1627,6 +1651,10 @@ void HybridHadronization::EndSamples() {
     totals_.neg_scale_max = t.neg_scale_max;
     totals_.junction_baryons = t.junction_baryons;
     totals_.junction_strings = t.junction_strings;
+    totals_.liquefier_skipped = t.liquefier_skipped;
+    totals_.liquefier_skipped_e = t.liquefier_skipped_e;
+    totals_.empty_positive = t.empty_positive;
+    totals_.neg_scale_nonfinite = t.neg_scale_nonfinite;
     in_extra_samples_ = false;
   }
   sample_ = 0;
@@ -1659,7 +1687,14 @@ void HybridHadronization::FinishTask() {
          << (t.neg_scale_n ? t.neg_scale_sum / t.neg_scale_n : 0.) << ", min "
          << (t.neg_scale_n ? t.neg_scale_min : 0.) << ", max "
          << t.neg_scale_max << ", above 1.2 in " << t.neg_scale_above
-         << "; none (factor < 0) in " << t.neg_scale_skipped;
+         << "; none (factor < 0) in " << t.neg_scale_skipped
+         << ", not finite (left as they are) in " << t.neg_scale_nonfinite;
+  if (t.liquefier_skipped)
+    JSINFO << "HybridHadronization:   liquefier partons skipped (pstat -11, -13, -17; all samples): "
+           << t.liquefier_skipped << ", energy " << t.liquefier_skipped_e << " GeV";
+  if (t.empty_positive)
+    JSINFO << "HybridHadronization:   positive passes without partons (all samples): " << t.empty_positive
+           << " (thermal partons' flags reset, no thermal holes from them)";
   JSINFO << "HybridHadronization:   junctions with all three legs shared (all samples): " << t.junction_baryons
          << " made one baryon, " << t.junction_strings << " a Y-shaped string (<junction_baryon_mmax> "
          << junction_baryon_mmax_ << " GeV)";
@@ -1786,6 +1821,12 @@ double HybridHadronization::scale_kinematics_negative_hadrons(
 
   double e_scaling_factor = (positive_hadrons_energy - shower_energy) /
                             negative_hadrons_energy_initial;
+  if (!std::isfinite(e_scaling_factor)) {  // no negative energy: no factor,
+                                           // hadrons left as they are
+    JSDEBUG << "e_scaling_factor not finite, negative hadrons' energy "
+            << negative_hadrons_energy_initial << " GeV";
+    return e_scaling_factor;
+  }
   if (e_scaling_factor < 0.) {
     JSDEBUG << "e_scaling_factor negative, hadron energy below parton energy: "
             << positive_hadrons_energy - shower_energy << "GeV";

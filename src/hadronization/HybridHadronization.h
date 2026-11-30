@@ -102,7 +102,12 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          extra_samples = 0, extra_failed = 0,
          hadrons = 0, hadrons_shth = 0, hadrons_neg = 0,
          neg_strings = 0, neg_untagged = 0, neg_partons = 0,
-         junction_baryons = 0, junction_strings = 0;
+         junction_baryons = 0, junction_strings = 0,
+         // the liquefier's partons skipped (pstat -11, -13, -17), positive
+         // passes without partons (thermal flags reset), negative passes whose
+         // energy factor is not finite (hadrons left as they are)
+         liquefier_skipped = 0, empty_positive = 0, neg_scale_nonfinite = 0;
+    double liquefier_skipped_e = 0.;
     // the negative hadrons' energy factor, over all negative passes (every
     // sample): passes with a factor, without (factor < 0: left as they are),
     // with a factor above 1.2; sum, minimum and maximum of the factor
