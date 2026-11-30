@@ -543,11 +543,20 @@ int MpiMusic::InitializeHydroEnergyProfile() {
     music_hydro_ptr->initialize_hydro_xscape(nx, ny, nz, dx, dy, dz);
   } else if (initialProfile_ == 13 || initialProfile_ == 131) {
     auto QCDStringList = ini->GetQCDStringList();
+    if (restart_strings_) {
+      if (restart_from_ == nullptr && !restart_from_id_.empty())
+        ResolveRestartFrom();
+      if (restart_from_ != nullptr && !restart_from_->get_strings_used().empty()) {
+        // the reused background's strings (set_restart_strings): this leg = background + droplets
+        QCDStringList = restart_from_->get_strings_used();
+      }
+    }
     if (QCDStringList.size() == 0) {
       status = -1;
     } else {
-      music_hydro_ptr->generate_hydro_source_terms(ini->GetQCDStringList());
+      music_hydro_ptr->generate_hydro_source_terms(QCDStringList);
       music_hydro_ptr->initialize_hydro_xscape(nx, ny, nz, dx, dy, dz);
+      strings_used_ = QCDStringList;
     }
   } else {
     music_hydro_ptr->generate_hydro_source_terms();
@@ -893,6 +902,11 @@ int MpiMusic::ReadOwnMusicBlockInt(const char *tag) const {
 // The setters (set_restart_from, set_checkpoint_tau) override both.
 void MpiMusic::ReadRestartSettings() {
   restart_from_id_ = TrimmedText(OwnMusicBlockElement("restart_from"));
+  if (auto *el = OwnMusicBlockElement("restart_strings")) {
+    int v = 0;
+    el->QueryIntText(&v);
+    restart_strings_ = v == 1;
+  }
   if (restart_from_id_ == "none")
     restart_from_id_.clear();
   if (restart_from_id_ == GetId()) {

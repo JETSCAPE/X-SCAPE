@@ -17,6 +17,9 @@
 #ifndef MUSICWRAPPER_H
 #define MUSICWRAPPER_H
 
+// MpiMusic::set_restart_strings (the jet leg takes the restart source's strings; hydro reuse with ISR)
+#define MPIMUSIC_HAS_RESTART_STRINGS 1
+
 #include <memory>
 
 #include "FluidDynamics.h"
@@ -464,6 +467,14 @@ class MpiMusic : public FluidDynamics {
     restart_from_id_.clear();
   }
   MpiMusic *get_restart_from() const { return restart_from_; }
+  // set_restart_strings(true) (or <restart_strings>1 in the instance's own block): with set_restart_from, this
+  // instance takes the QCD string list the instance it restarts from used in its last evolution, not the current
+  // event's. For hydro reuse with strings made every event (ISR, <allowReuseWithISR>): the jet leg is then the
+  // reused background plus the droplets, and its checkpoint key matches. Off by default.
+  void set_restart_strings(bool v) { restart_strings_ = v; }
+  bool get_restart_strings() const { return restart_strings_; }
+  // the QCD string list of this instance's last evolution (initial profile 13/131)
+  const std::vector<std::vector<double>> &get_strings_used() const { return strings_used_; }
   // what the last evolution did with set_restart_from ("" if not set)
   const std::string &get_restart_status() const { return restart_status_; }
 
@@ -543,6 +554,8 @@ class MpiMusic : public FluidDynamics {
   double liquefier_dtau_ = 0.;
   double reported_checkpoint_tau_ = -1.;
   MpiMusic *restart_from_ = nullptr;
+  bool restart_strings_ = false;
+  std::vector<std::vector<double>> strings_used_;
   // <restart_from> until it is resolved at the first evolution
   std::string restart_from_id_;
   std::string restart_status_;
