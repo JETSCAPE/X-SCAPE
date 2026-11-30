@@ -318,6 +318,9 @@ void HybridHadronization::InitTask() {
       drop_thermal_pairs_ =
           GetXMLElementInt({"JetHadronization", "drop_thermal_pairs"}, false) ==
           1;
+    if (GetXMLElement({"JetHadronization", "debug_cluster_pairs"}, false))
+      debug_cluster_pairs_ =
+          GetXMLElementInt({"JetHadronization", "debug_cluster_pairs"}, false);
     if (GetXMLElement({"JetHadronization", "cluster_direction"}, false))
       cluster_direction_ =
           GetXMLElementInt({"JetHadronization", "cluster_direction"}, false) == 1;
@@ -1847,6 +1850,8 @@ void HybridHadronization::FinishTask() {
     print_string_diagnostic();
     print_energy_account();
   }
+  if (debug_cluster_pairs_ > 0)
+    print_pair_diagnostic();
   if (cluster_negative_ || debug_cluster_mass_ > 0) {
     const NegTotals& t = neg_totals_;
     static const char* pl[3] = {"th-th", "th-lbt", "lbt-lbt"};
@@ -2878,6 +2883,130 @@ void HybridHadronization::negative_clusters() {
     HH_shower.remove(i);
 }
 
+// round 3 diagnostic: the same shower-thermal pair as a cluster (isotropic,
+// direction memory 0.78) and as a Pythia string, decays off and on
+void HybridHadronization::pair_diagnostic(HHparton& q, HHparton& qb,
+                                          double M, int dir_from) {
+  if (!pydiag_[0]) {
+    for (int d = 0; d < 2; ++d) {
+      pydiag_[d] = new Pythia8::Pythia(pythia.settings, pythia.particleData, false);
+      pydiag_[d]->readString(d ? "HadronLevel:Decay = on" : "HadronLevel:Decay = off");
+      pydiag_[d]->readString("Random:setSeed = on");
+      pydiag_[d]->readString("Random:seed = " + std::to_string(rand_seed + 17 + d));
+      pydiag_[d]->readString("Print:quiet = on");
+      pydiag_[d]->readString("111:mayDecay = off");  // count a pi0, not its photons
+      pydiag_[d]->init();
+    }
+  }
+  const std::mt19937_64 eng_saved = eng;  // the run's own random numbers
+  const bool dir_saved = cluster_direction_;
+  const double smear_saved = cluster_smear_;
+  HHparton& sp = (dir_from == 1) ? q : qb;
+  const double Esh = sp.e();
+  const int mb = M < 1. ? 0 : (M < 2. ? 1 : (M < 3. ? 2 : 3));
+  const int eb = Esh < 5. ? 0 : (Esh < 10. ? 1 : (Esh < 20. ? 2 : 3));
+  const double Epair = q.e() + qb.e();
+  auto species = [](int id) {
+    const int a = std::abs(id);
+    if (a == 111 || a == 211)
+      return 0;
+    if (a == 130 || a == 310 || a == 311 || a == 321)
+      return 1;
+    if (a == 113 || a == 213 || a == 223 || a == 313 || a == 323 || a == 333)
+      return 2;
+    if ((a / 1000) % 10 != 0)
+      return 4;
+    return 3;
+  };
+  // record a list of (id, E) for method m, decays d
+  auto record = [&](int m, int d, const std::vector<std::pair<int, double>>& h,
+                    double mratio) {
+    PairDiag& p = pair_diag_[m][d][mb][eb];
+    ++p.n;
+    double emax = 0.;
+    for (const auto& x : h) {
+      emax = std::max(emax, x.second);
+      ++p.sp[species(x.first)];
+    }
+    const double z = emax / Epair;
+    p.zsum += z;
+    p.z5 += (z > 0.5);
+    p.z7 += (z > 0.7);
+    p.nh += h.size();
+    p.mratio += mratio;
+  };
+  auto finals = [](Pythia8::Event& ev) {
+    std::vector<std::pair<int, double>> h;
+    for (int i = 1; i < ev.size(); ++i)
+      if (ev[i].isFinal() && ev[i].isHadron())  // hadrons only (no photons, leptons)
+        h.push_back({ev[i].id(), ev[i].e()});
+    return h;
+  };
+  for (int rep = 0; rep < debug_cluster_pairs_; ++rep) {
+    for (int m = 0; m < 2; ++m) {  // clusters: isotropic, direction 0.78
+      cluster_direction_ = (m == 1);
+      cluster_smear_ = 0.78;
+      ClusterTotals scratch;
+      std::vector<HHhadron> hads;
+      if (!cluster_two_body(q, qb, true, scratch, hads, dir_from)) {
+        ++pair_diag_[m][0][mb][eb].fail;
+        continue;
+      }
+      const double mratio = (hads[0].mass() + hads[1].mass()) / M;
+      std::vector<std::pair<int, double>> h0;
+      for (auto& x : hads)
+        h0.push_back({x.id(), x.e()});
+      record(m, 0, h0, mratio);
+      Pythia8::Event& ev = pydiag_[1]->event;
+      ev.reset();
+      for (auto& x : hads)
+        ev.append(x.id(), 81, 0, 0, x.px(), x.py(), x.pz(), x.e(), x.mass());
+      if (pydiag_[1]->next())
+        record(m, 1, finals(ev), mratio);
+      else
+        ++pair_diag_[m][1][mb][eb].fail;
+    }
+    for (int d = 0; d < 2; ++d) {  // the Pythia string
+      Pythia8::Event& ev = pydiag_[d]->event;
+      ev.reset();
+      ev.append(q.id(), 23, 101, 0, q.px(), q.py(), q.pz(), q.e(), q.mass());
+      ev.append(qb.id(), 23, 0, 101, qb.px(), qb.py(), qb.pz(), qb.e(), qb.mass());
+      if (pydiag_[d]->next())
+        record(2, d, finals(ev), 0.);
+      else
+        ++pair_diag_[2][d][mb][eb].fail;
+    }
+  }
+  eng = eng_saved;
+  cluster_direction_ = dir_saved;
+  cluster_smear_ = smear_saved;
+}
+
+void HybridHadronization::print_pair_diagnostic() {
+  static const char* mn[3] = {"cluster_iso", "cluster_dir", "string"};
+  static const char* mbn[4] = {"[0,1)", "[1,2)", "[2,3)", "[3,3.8)"};
+  static const char* ebn[4] = {"<5", "5-10", "10-20", ">20"};
+  for (int m = 0; m < 3; ++m)
+    for (int d = 0; d < 2; ++d)
+      for (int a = 0; a < 4; ++a)
+        for (int b = 0; b < 4; ++b) {
+          const PairDiag& p = pair_diag_[m][d][a][b];
+          if (p.n == 0 && p.fail == 0)
+            continue;
+          long ns = 0;
+          for (long x : p.sp)
+            ns += x;
+          const double n = std::max(1L, p.n), nsd = std::max(1L, ns);
+          JSINFO << "HybridPairDiag " << mn[m] << " decays " << (d ? "on" : "off")
+                 << " M " << mbn[a] << " Esh " << ebn[b] << " n " << p.n
+                 << " fail " << p.fail << " z " << p.zsum / n << " z>0.5 "
+                 << p.z5 / n << " z>0.7 " << p.z7 / n << " nhad " << p.nh / n
+                 << " pi " << p.sp[0] / nsd << " K " << p.sp[1] / nsd << " vec "
+                 << p.sp[2] / nsd << " other " << p.sp[3] / nsd << " bar "
+                 << p.sp[4] / nsd << " mratio " << (m < 2 ? p.mratio / n : 0.);
+        }
+}
+
 void HybridHadronization::cluster_decay() {
   if (!cluster_table_built_)
     build_cluster_meson_table();
@@ -2943,6 +3072,12 @@ void HybridHadronization::cluster_decay() {
       ++cluster_attempt_.above_mmax;
       continue;
     }
+    // the shower parton (direction memory): 1 = q, 2 = qb, 0 = none
+    const int dir_from = (q.is_thermal() && !qb.is_thermal())   ? 2
+                         : (!q.is_thermal() && qb.is_thermal()) ? 1
+                                                                : 0;
+    if (debug_cluster_pairs_ > 0 && dir_from != 0)
+      pair_diagnostic(q, qb, M, dir_from);
     std::vector<HHhadron> hads;
     int light = 2;
     if (cluster_light_) {
@@ -2954,10 +3089,6 @@ void HybridHadronization::cluster_decay() {
       if (light == 1)
         ++cluster_attempt_.one_hadron;
     }
-    // the shower parton (direction memory): 1 = q, 2 = qb, 0 = none
-    const int dir_from = (q.is_thermal() && !qb.is_thermal())   ? 2
-                         : (!q.is_thermal() && qb.is_thermal()) ? 1
-                                                                : 0;
     if (light == 2 &&
         !cluster_two_body(q, qb, true, cluster_attempt_, hads, dir_from)) {
       ++cluster_attempt_.below_threshold;

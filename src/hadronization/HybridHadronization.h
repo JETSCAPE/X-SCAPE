@@ -103,6 +103,20 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // else two mesons as before. 0 (default) = always two mesons
   bool cluster_light_ = false;
   double cluster_one_hadron_mmax_ = 1.3;
+  // <debug_cluster_pairs> N (diagnostic, no hadron changes): every pair the
+  // cluster step takes is hadronized N times as an isotropic cluster, as a
+  // cluster with direction memory (smear 0.78) and as a Pythia string, each
+  // with decays off and on, in two Pythia instances of their own (the
+  // module's random numbers are restored afterwards); summary per bin of
+  // pair mass and shower-parton energy (HybridPairDiag lines). 0 = off
+  int debug_cluster_pairs_ = 0;
+  Pythia8::Pythia* pydiag_[2] = {nullptr, nullptr};  // decays off, on
+  struct PairDiag {
+    long n = 0, z5 = 0, z7 = 0, fail = 0;
+    double zsum = 0., nh = 0., mratio = 0.;
+    long sp[5] = {0, 0, 0, 0, 0};  // pi, K, vector, other mesons, baryons
+  } pair_diag_[3][2][4][4];  // method, decays, mass bin, energy bin
+  void print_pair_diagnostic();
   // <cluster_partner> (phase 2): which thermal parton repairs the open quark
   // or antiquark end of a non-thermal parton in findcloserepl. 0 nearest
   // (default: the nearest in position and time, as before); 1 min_mass: the
@@ -721,6 +735,7 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   std::vector<double> neg_pair_m_[3];  // diagnostic: th-th, th-lbt, lbt-lbt
   ClusterTotals neg_checks_;  // per-cluster checks and species
   void negative_clusters();
+  void pair_diagnostic(HHparton& q, HHparton& qb, double M, int dir_from);
   bool cluster_two_body(HHparton& q, HHparton& qb, bool shth,
                         ClusterTotals& t, std::vector<HHhadron>& out,
                         int dir_from = 0);
