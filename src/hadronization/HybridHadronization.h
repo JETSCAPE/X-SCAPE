@@ -66,6 +66,14 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // <thermal_partons>0: ignore the medium (no thermal partons, vacuum
   // propagation), e.g. a vacuum p+p reference; 1 (default): as before
   bool thermal_partons_ = true;
+  // <negative_pass_local>1 (default): before the negative pass its partons (holes, thermal holes, recombination
+  // extras) are strung among themselves, local in rapidity (tag_negative_strings), and the pass runs without
+  // recombination, so no string needs repair partners (fake partons at rest); 0: the original negative pass
+  // (recombination among the negative partons, string repair with fake partons at rest)
+  bool negative_pass_local_ = true;
+  // <neg_string_mmin>: a negative quark takes the antiquark nearest in rapidity among those giving a string of at
+  // least this invariant mass [GeV] (the nearest one if none does)
+  double neg_string_mmin_ = 1.0;
   // the run's totals, printed by FinishTask
   struct HybridTotals {
     long events = 0, failed = 0, failed_neg = 0, retries = 0, fakes = 0,
@@ -73,7 +81,8 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          fakes_pos_pz = 0,
          surfaces_finder = 0, remnants = 0, recoils_stripped = 0,
          extra_samples = 0, extra_failed = 0,
-         hadrons = 0, hadrons_shth = 0, hadrons_neg = 0;
+         hadrons = 0, hadrons_shth = 0, hadrons_neg = 0,
+         neg_strings = 0, neg_untagged = 0, neg_partons = 0;
     // the negative hadrons' energy factor, over all negative passes (every
     // sample): passes with a factor, without (factor < 0: left as they are),
     // with a factor above 1.2; sum, minimum and maximum of the factor
@@ -582,6 +591,7 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
 
   // finding a sibling thermal parton for the "ithm'th" thermal parton
   int findthermalsibling(int ithm, parton_collection& therm);
+  int tag_negative_strings(parton_collection& sh);   // <negative_pass_local>
   int findcloserepl(HHparton ptn, int iptn, bool lbt, bool thm,
                     parton_collection& sh_lbt, parton_collection& therm);
   void findcloserepl_glu(HHparton ptn, int iptn, bool lbt, bool thm,

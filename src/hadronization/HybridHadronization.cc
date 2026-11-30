@@ -270,6 +270,21 @@ void HybridHadronization::InitTask() {
         snh == nullptr ||
         GetXMLElementInt({"JetHadronization", "scale_negative_hadrons"},
                          false) == 1;
+    tinyxml2::XMLElement* npl =
+        GetXMLElement({"JetHadronization", "negative_pass_local"}, false);
+    negative_pass_local_ =
+        npl == nullptr ||
+        GetXMLElementInt({"JetHadronization", "negative_pass_local"}, false) == 1;
+    tinyxml2::XMLElement* nsm =
+        GetXMLElement({"JetHadronization", "neg_string_mmin"}, false);
+    if (nsm != nullptr)
+      nsm->QueryDoubleText(&neg_string_mmin_);
+    JSINFO << "HybridHadronization: negative pass "
+           << (negative_pass_local_
+                   ? "local: its partons strung among themselves in rapidity "
+                     "(minimum string mass " + std::to_string(neg_string_mmin_) +
+                         " GeV), no recombination"
+                   : "original: recombination, string repair with fake partons at rest");
     JSINFO << "HybridHadronization: beam remnants "
            << (beam_remnants_ ? "added (3dMCGlauber's remnant momentum)"
                               : "not added")
@@ -1120,6 +1135,7 @@ void HybridHadronization::DoHadronization(
   }*/
 
   // separately running over positive and negative partons
+  double neg_sh_recofactor_store = -1.;  // <negative_pass_local>: sh_recofactor to restore
   for (int pos_ptn = 1; pos_ptn >= 0; --pos_ptn) {
     in_negative_pass_ = (pos_ptn == 0);  // for <debug_string_pt>
     double tmp_threco =
@@ -1161,6 +1177,13 @@ void HybridHadronization::DoHadronization(
       if (HH_shower.num() != 0) {
         th_recofactor = 0.;  // killing thermal + negative parton recombination.
         maxB_level = -1;  // disable baryon recombination for negative partons
+        if (negative_pass_local_) {  // strings among the negative partons, local in
+                                     // rapidity; no recombination (restored below)
+          totals_.neg_partons += HH_shower.num();
+          totals_.neg_untagged += tag_negative_strings(HH_shower);
+          neg_sh_recofactor_store = sh_recofactor;
+          sh_recofactor = 0.;
+        }
       }  // do this only if there are negative partons, otherwise the baryon
          // recombination would be switched off after the first event without
          // negative partons
@@ -1168,6 +1191,10 @@ void HybridHadronization::DoHadronization(
     if (HH_shower.num() == 0) {
       th_recofactor = tmp_threco;
       maxB_level = tmp_maxB_level;
+      if (neg_sh_recofactor_store >= 0.) {
+        sh_recofactor = neg_sh_recofactor_store;
+        neg_sh_recofactor_store = -1.;
+      }
       reco_hadrons_pythia = tmp_reco_hadrons_pythia;
       if (pythia_decays == "off") {
         pythia.readString("HadronLevel:Decay = off");
@@ -1458,6 +1485,10 @@ void HybridHadronization::DoHadronization(
     }
     th_recofactor = tmp_threco;
     maxB_level = tmp_maxB_level;
+    if (neg_sh_recofactor_store >= 0.) {
+      sh_recofactor = neg_sh_recofactor_store;
+      neg_sh_recofactor_store = -1.;
+    }
     reco_hadrons_pythia = tmp_reco_hadrons_pythia;
     if (pythia_decays == "off") {
       pythia.readString("HadronLevel:Decay = off");
@@ -1568,6 +1599,115 @@ void HybridHadronization::FinishTask() {
          << (t.neg_scale_n ? t.neg_scale_min : 0.) << ", max "
          << t.neg_scale_max << ", above 1.2 in " << t.neg_scale_above
          << "; none (factor < 0) in " << t.neg_scale_skipped;
+  if (negative_pass_local_)
+    JSINFO << "HybridHadronization:   local negative pass: " << t.neg_partons
+           << " negative partons, " << t.neg_strings << " strings among them, "
+           << t.neg_untagged << " left to the string repair (flavour imbalance)";
+}
+
+// <negative_pass_local>: the negative partons sh strung among themselves before the negative pass, local in
+// rapidity. Every colour tag and status is reset (all thermal holes are hadronized). Quarks (and anti-diquarks) are paired with antiquarks (and diquarks) in
+// order of rapidity: each takes the free partner nearest in rapidity among those giving a string of at least
+// neg_string_mmin_ (the nearest one if none does). Gluons go into the string whose end is nearest in rapidity,
+// ordered along it; gluons without any quark string form one closed loop (two or more). Partons left by a
+// flavour imbalance stay untagged for the original string repair. Returns their number.
+int HybridHadronization::tag_negative_strings(parton_collection& sh) {
+  auto rap = [](HHparton& p) {
+    double ep = std::max(p.e() + p.pz(), 1e-12), em = std::max(p.e() - p.pz(), 1e-12);
+    return 0.5 * std::log(ep / em);
+  };
+  std::vector<int> qk, ab, gl;   // colour triplets, antitriplets, gluons
+  for (int i = 0; i < sh.num(); ++i) {
+    int id = sh[i].id(), aid = std::abs(id);
+    bool diq = aid >= 1103 && aid <= 5503 && (aid / 10) % 10 == 0;
+    if (id != 21 && aid > 6 && !diq)   // colour singlets (hadrons, leptons, photons): left alone
+      continue;
+    sh[i].col(0);
+    sh[i].acol(0);
+    sh[i].status(0);       // the holes of thermal partons used in the positive pass's recombination keep
+    sh[i].is_used(false);  // status 1 from it and would never be hadronized (dropped in the original pass)
+    if (id == 21)
+      gl.push_back(i);
+    else if ((id >= 1 && id <= 6) || (diq && id < 0))   // quark, anti-diquark: colour triplet
+      qk.push_back(i);
+    else                                               // antiquark, diquark: antitriplet
+      ab.push_back(i);
+  }
+  std::vector<double> yq(qk.size()), ya(ab.size());
+  for (size_t a = 0; a < qk.size(); ++a) yq[a] = rap(sh[qk[a]]);
+  for (size_t b = 0; b < ab.size(); ++b) ya[b] = rap(sh[ab[b]]);
+  auto mass2 = [&](int i, int j) {
+    double e = sh[i].e() + sh[j].e(), px = sh[i].px() + sh[j].px(),
+           py = sh[i].py() + sh[j].py(), pz = sh[i].pz() + sh[j].pz();
+    return e * e - px * px - py * py - pz * pz;
+  };
+  std::vector<int> oq(qk.size());
+  for (size_t a = 0; a < qk.size(); ++a) oq[a] = int(a);
+  std::sort(oq.begin(), oq.end(), [&](int x, int y) { return yq[x] < yq[y]; });
+  std::vector<bool> taken(ab.size(), false);
+  struct Str { int q, a; std::vector<int> g; };
+  std::vector<Str> strs;
+  const double m2min = neg_string_mmin_ * neg_string_mmin_;
+  for (int a : oq) {
+    int best = -1, nearest = -1;
+    double dbest = 1e30, dnear = 1e30;
+    for (size_t b = 0; b < ab.size(); ++b) {
+      if (taken[b]) continue;
+      double d = std::abs(yq[a] - ya[b]);
+      if (d < dnear) { dnear = d; nearest = int(b); }
+      if (d < dbest && mass2(qk[a], ab[b]) >= m2min) { dbest = d; best = int(b); }
+    }
+    int b = (best >= 0) ? best : nearest;
+    if (b < 0) break;
+    taken[b] = true;
+    strs.push_back({qk[a], ab[b], {}});
+  }
+  int untagged = 0;
+  for (size_t a = 0; a < qk.size(); ++a) {
+    bool used = false;
+    for (auto& s : strs) if (s.q == qk[a]) used = true;
+    if (!used) ++untagged;
+  }
+  for (size_t b = 0; b < ab.size(); ++b) if (!taken[b]) ++untagged;
+  int tag = 100;
+  if (!strs.empty()) {
+    for (int gi : gl) {               // gluon into the string with the nearest end in rapidity
+      double yg = rap(sh[gi]), dmin = 1e30;
+      size_t smin = 0;
+      for (size_t k = 0; k < strs.size(); ++k) {
+        double d = std::min(std::abs(yg - rap(sh[strs[k].q])), std::abs(yg - rap(sh[strs[k].a])));
+        if (d < dmin) { dmin = d; smin = k; }
+      }
+      strs[smin].g.push_back(gi);
+    }
+    for (auto& s : strs) {            // q -> gluons ordered from the quark's to the antiquark's rapidity -> qbar
+      double y0 = rap(sh[s.q]), y1 = rap(sh[s.a]);
+      double dir = (y1 >= y0) ? 1. : -1.;
+      std::sort(s.g.begin(), s.g.end(), [&](int x, int y) { return dir * rap(sh[x]) < dir * rap(sh[y]); });
+      int t = ++tag;
+      sh[s.q].col(t);
+      for (int gi : s.g) {
+        sh[gi].acol(t);
+        t = ++tag;
+        sh[gi].col(t);
+      }
+      sh[s.a].acol(t);
+      ++totals_.neg_strings;
+    }
+  } else if (gl.size() >= 2) {        // only gluons: one closed loop ordered in rapidity
+    std::vector<int> g = gl;
+    std::sort(g.begin(), g.end(), [&](int x, int y) { return rap(sh[x]) < rap(sh[y]); });
+    int first = ++tag, t = first;
+    for (size_t k = 0; k < g.size(); ++k) {
+      sh[g[k]].acol(t);
+      t = (k + 1 < g.size()) ? ++tag : first;
+      sh[g[k]].col(t);
+    }
+    ++totals_.neg_strings;
+  } else {
+    untagged += int(gl.size());
+  }
+  return untagged;
 }
 
 // scale the negative hadron energies/momenta such that the energy is
