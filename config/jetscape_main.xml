@@ -966,6 +966,9 @@
        <!-- hybrid only, with cluster_step or cluster_negative: 1 = a pair below the lightest resonance window (Pythia's mMin) of its flavour content goes to strings; inside a window and below cluster_one_hadron_mmax (GeV) it becomes one meson with m = M (off-shell, kept off the mass-shell correction; with pythia_decays off it is written with m = M) and the pair's four-momentum; else two mesons. 0 = always two mesons -->
        <!-- hybrid only, diagnostic with cluster_step 1: N > 0 = every pair the cluster step takes is also hadronized N times as an isotropic cluster, a cluster with direction memory (smear 0.78) and a Pythia string, decays off and on, in Pythia instances of their own; summary per pair-mass and shower-parton-energy bin (HybridPairDiag). No hadron changes. 0 = off -->
        <debug_cluster_pairs>0</debug_cluster_pairs>
+       <!-- hybrid only, closure test: factors per vector meson (L=0, J=1) and per heavier meson (L=1, or J=2) in a two-meson cluster channel's weight; 1 = as before -->
+       <cluster_vector_weight>1</cluster_vector_weight>
+       <cluster_heavy_weight>1</cluster_heavy_weight>
        <cluster_light>0</cluster_light>
        <cluster_one_hadron_mmax>1.3</cluster_one_hadron_mmax>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->

@@ -101,6 +101,10 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // with m = M and the pair's four-momentum if M lies in a window and below
   // <cluster_one_hadron_mmax> (GeV; weight (2J+1) x mixing x Breit-Wigner(M)),
   // else two mesons as before. 0 (default) = always two mesons
+  // <cluster_vector_weight>, <cluster_heavy_weight> (closure test): factors
+  // per vector meson (L=0, J=1) and per heavier meson (L=1, or J=2) in a
+  // two-meson channel's weight (PV gets w, VV w^2). 1 (default) = as before
+  double cluster_vector_weight_ = 1., cluster_heavy_weight_ = 1.;
   bool cluster_light_ = false;
   double cluster_one_hadron_mmax_ = 1.3;
   // <debug_cluster_pairs> N (diagnostic, no hadron changes): every pair the

@@ -318,6 +318,16 @@ void HybridHadronization::InitTask() {
       drop_thermal_pairs_ =
           GetXMLElementInt({"JetHadronization", "drop_thermal_pairs"}, false) ==
           1;
+    if (tinyxml2::XMLElement* e = GetXMLElement(
+            {"JetHadronization", "cluster_vector_weight"}, false))
+      e->QueryDoubleText(&cluster_vector_weight_);
+    if (tinyxml2::XMLElement* e = GetXMLElement(
+            {"JetHadronization", "cluster_heavy_weight"}, false))
+      e->QueryDoubleText(&cluster_heavy_weight_);
+    if (cluster_vector_weight_ != 1. || cluster_heavy_weight_ != 1.)
+      JSINFO << "HybridHadronization: cluster channel weights: vector "
+             << cluster_vector_weight_ << ", heavier (L=1, J=2) "
+             << cluster_heavy_weight_;
     if (GetXMLElement({"JetHadronization", "debug_cluster_pairs"}, false))
       debug_cluster_pairs_ =
           GetXMLElementInt({"JetHadronization", "debug_cluster_pairs"}, false);
@@ -2561,7 +2571,17 @@ bool HybridHadronization::cluster_two_body(HHparton& q, HHparton& qb,
       for (const auto& h2 : cluster_mesons_[f][fb]) {
         if (h1.m + h2.m >= M)
           continue;
-        const double w = pw * h1.w * h2.w * pstar(M, h1.m, h2.m);
+        double w = pw * h1.w * h2.w * pstar(M, h1.m, h2.m);
+        if (cluster_vector_weight_ != 1. || cluster_heavy_weight_ != 1.) {
+          // vector: L=0, J=1 (x13 below 1000); heavier: L=1 (5th digit) or J=2
+          for (int id : {h1.id, h2.id}) {
+            const int a = std::abs(id);
+            if (a < 1000 && a % 10 == 3)
+              w *= cluster_vector_weight_;
+            else if (a >= 10000 || (a < 1000 && a % 10 >= 5))
+              w *= cluster_heavy_weight_;
+          }
+        }
         if (w <= 0.)
           continue;
         chans.push_back({h1.id, h2.id, h1.m, h2.m, w});
