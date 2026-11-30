@@ -21,6 +21,7 @@
 #include "Pythia8/Pythia.h"
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,9 @@
 #define ICOLORED_HAS_COLOUR_AUDIT 1
 // ... and <colour_closure>, HadronizePartons (ShowerParton lists).
 #define ICOLORED_HAS_COLOUR_CLOSURE 1
+// ... and the surface closure (HadronizeSurface; <colour_closure> surface,
+// surface_bridge, reconnect_surface).
+#define ICOLORED_HAS_SURFACE_CLOSURE 1
 
 using namespace Jetscape;
 
@@ -124,6 +128,17 @@ class iColoredHadronization
     int fakes = 0;               ///< soft end partons along the beam (B3)
     double fake_energy = 0.;     ///< their energy [GeV]
     int retries = 0;  ///< fragmentation failed, redone with soft end partons
+    // surface closure (HadronizeSurface)
+    int deposited = 0;            ///< removed partons (markers, not hadronized)
+    double deposited_energy = 0.; ///< their energy [GeV]
+    int medium_ends = 0;  ///< open ends whose line runs into a removed parton or a hole
+    int beam_ends = 0;    ///< other open ends (no partner tag in the list)
+    int bridged = 0;  ///< medium-end pairs joined (surface_bridge: through removed
+                      ///< gluons; reconnect_surface: within a shower by mass)
+    int bridged_cross = 0;       ///< of those, across showers
+    int surface_partners = 0;    ///< thermal partners from the surface
+    double surface_partner_energy = 0.;  ///< their energy [GeV]
+    int medium_unclosed = 0;  ///< medium ends without a thermal partner (to the fallbacks)
   };
   const ColourAudit &GetLastColourAudit() const { return audit_; }
 
@@ -136,6 +151,9 @@ class iColoredHadronization
     long reconnected = 0, reconnected_cross = 0, partners = 0, fakes = 0;
     long retries = 0;
     double hole_energy = 0., partner_energy = 0., fake_energy = 0.;
+    long deposited = 0, medium_ends = 0, beam_ends = 0, bridged = 0;
+    long bridged_cross = 0, surface_partners = 0, medium_unclosed = 0;
+    double deposited_energy = 0., surface_partner_energy = 0.;
   };
   const ColourTotals &GetColourTotals() const { return totals_; }
 
@@ -143,6 +161,57 @@ class iColoredHadronization
   /// reconnect_global, thermal, fake, none); InitTask sets it from the XML.
   void SetColourClosure(const std::string &mode);
   std::string GetColourClosure() const;
+
+  /// A thermal parton offered to the surface closure (e.g. from
+  /// HybridHadronization's ThermalPartonSampler on the event's freeze-out
+  /// surface): lab four-momentum and position.
+  struct ThermalParton {
+    int id;
+    double e, px, py, pz, t, x, y, z;
+  };
+  /// A final parton for the surface closure: ShowerParton's fields, the point
+  /// (t, x, y, z) where it leaves the fluid (its own position if it never was
+  /// inside), and whether it was taken out (deposited).
+  struct SurfaceParton {
+    int shower;  ///< -1: a beam remnant (always handed to Pythia)
+    int id, pstat, col, acol;
+    double px, py, pz, e;
+    double t, x, y, z;
+    int removed;  ///< 1: deposited: not hadronized, its tags mark medium lines
+  };
+  /// A thermal parton the surface closure used (one per medium end).
+  struct SurfacePartner {
+    int id, col, acol;
+    int thermal_index;  ///< its index in the offered list
+    int carrier_pid;    ///< the surviving parton whose end it closes
+    double e, px, py, pz, m, t, x, y, z;
+  };
+
+  /**
+   * Hadronize final partons with the surface closure (<colour_closure>
+   * surface, surface_bridge or reconnect_surface; the other modes throw).
+   * Holes (pstat -1) and removed partons are not hadronized; an open colour
+   * end of a hadronized parton whose tag sits on one of them is a medium end,
+   * every other open end a beam end. Medium ends are closed first:
+   *   surface            every medium end gets a thermal partner;
+   *   surface_bridge     a line that runs through removed gluons back to a
+   *                      hadronized parton is joined (the removed gluons cut
+   *                      out), the rest get partners;
+   *   reconnect_surface  medium ends joined within a shower, smallest
+   *                      invariant mass first (as reconnect), then partners.
+   * A partner is the nearest unused thermal parton of the conjugate kind (an
+   * antiquark for an open colour, a quark for an open anticolour; a gluon
+   * with both ends open gets one of each), nearest in dx^2+dy^2+dz^2+dt^2
+   * from the carrier's exit point, with its own momentum and mass. Beam ends
+   * then go through reconnect's chain (within a shower, across, soft end
+   * partons) as in a vacuum event. The used partners: GetLastSurfacePartners.
+   */
+  void HadronizeSurface(const std::vector<SurfaceParton> &partons,
+                        const std::vector<ThermalParton> &thermal,
+                        vector<shared_ptr<Hadron>> &hOut);
+  const std::vector<SurfacePartner> &GetLastSurfacePartners() const {
+    return last_partners_;
+  }
 
  private:
   double p_fake;
@@ -171,7 +240,26 @@ class iColoredHadronization
   ColourTotals sample0_totals_;
   // <JetHadronization><colour_closure>: reconnect (default), reconnect_global,
   // thermal, fake, none (PLAN_lbt_colour_tags.md, B)
-  enum class Closure { Reconnect, ReconnectGlobal, Thermal, Fake, None };
+  enum class Closure {
+    Reconnect,
+    ReconnectGlobal,
+    Thermal,
+    Fake,
+    None,
+    Surface,
+    SurfaceBridge,
+    ReconnectSurface
+  };
+  bool IsSurfaceClosure() const {
+    return closure_ == Closure::Surface || closure_ == Closure::SurfaceBridge ||
+           closure_ == Closure::ReconnectSurface;
+  }
+  std::vector<SurfacePartner> last_partners_;
+  // the surface closure, after the record is built
+  void HadronizeSurfaceEvent(const std::vector<SurfaceParton> &partons,
+                             const std::vector<ThermalParton> &thermal,
+                             vector<shared_ptr<Hadron>> &hOut);
+  void AddToTotals();
   Closure closure_ = Closure::Reconnect;
 
   void Reseed(unsigned int seed);
@@ -198,7 +286,8 @@ class iColoredHadronization
   // B2: join open colour and anticolour ends (within a shower, or across);
   // returns the number of pairs joined
   static int Reconnect(Pythia8::Event &event, const std::vector<int> &shower_of,
-                       bool within_shower);
+                       bool within_shower,
+                       const std::set<int> *only_tags = nullptr);
   // B1: the holes' medium partners for the lines still open
   void InsertPartners(Pythia8::Event &event, std::vector<int> &shower_of,
                       const std::vector<ShowerParton> &holes);

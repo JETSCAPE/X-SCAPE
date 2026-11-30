@@ -21,6 +21,7 @@
 #include "tinyxml2.h"
 #include "MCGlauberGenStringWrapper.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -143,10 +144,17 @@ void iColoredHadronization::SetColourClosure(const std::string &mode) {
     closure_ = Closure::Fake;
   else if (mode == "none")
     closure_ = Closure::None;
+  else if (mode == "surface")
+    closure_ = Closure::Surface;
+  else if (mode == "surface_bridge")
+    closure_ = Closure::SurfaceBridge;
+  else if (mode == "reconnect_surface")
+    closure_ = Closure::ReconnectSurface;
   else
     throw std::runtime_error(
         "iColoredHadronization: <colour_closure> takes reconnect, "
-        "reconnect_global, thermal, fake or none, not '" +
+        "reconnect_global, thermal, fake, none, surface, surface_bridge or "
+        "reconnect_surface, not '" +
         mode + "'");
 }
 
@@ -162,6 +170,12 @@ std::string iColoredHadronization::GetColourClosure() const {
       return "fake";
     case Closure::None:
       return "none";
+    case Closure::Surface:
+      return "surface";
+    case Closure::SurfaceBridge:
+      return "surface_bridge";
+    case Closure::ReconnectSurface:
+      return "reconnect_surface";
   }
   return "?";
 }
@@ -316,6 +330,10 @@ void iColoredHadronization::HadronizeList(
     ++totals_.failed;
     throw;
   }
+  AddToTotals();
+}
+
+void iColoredHadronization::AddToTotals() {
   // the run's totals, for the summary at the end (FinishTask)
   ++totals_.events;
   if (audit_.unpaired_col + audit_.unpaired_acol > 0)
@@ -332,6 +350,15 @@ void iColoredHadronization::HadronizeList(
   totals_.fakes += audit_.fakes;
   totals_.fake_energy += audit_.fake_energy;
   totals_.retries += audit_.retries;
+  totals_.deposited += audit_.deposited;
+  totals_.deposited_energy += audit_.deposited_energy;
+  totals_.medium_ends += audit_.medium_ends;
+  totals_.beam_ends += audit_.beam_ends;
+  totals_.bridged += audit_.bridged;
+  totals_.bridged_cross += audit_.bridged_cross;
+  totals_.surface_partners += audit_.surface_partners;
+  totals_.surface_partner_energy += audit_.surface_partner_energy;
+  totals_.medium_unclosed += audit_.medium_unclosed;
 }
 
 void iColoredHadronization::FinishTask() {
@@ -350,11 +377,23 @@ void iColoredHadronization::FinishTask() {
          << " GeV), soft end partons " << t.fakes << " (" << t.fake_energy
          << " GeV), retries " << t.retries << ", duplicate tags "
          << t.duplicate_tags << ", liquefier partons skipped " << t.skipped;
+  if (IsSurfaceClosure())
+    JSINFO << "iColoredHadronization:   surface closure: removed partons "
+           << t.deposited << " (" << t.deposited_energy << " GeV), medium ends "
+           << t.medium_ends << ", beam ends " << t.beam_ends
+           << ", medium pairs joined " << t.bridged << " (across showers "
+           << t.bridged_cross << "), thermal partners " << t.surface_partners
+           << " (" << t.surface_partner_energy
+           << " GeV), medium ends left to the fallbacks " << t.medium_unclosed;
 }
 
 void iColoredHadronization::HadronizeEvent(
     const std::vector<ShowerParton> &partons,
     vector<shared_ptr<Hadron>> &hOut) {
+  if (IsSurfaceClosure())
+    throw std::runtime_error(
+        "iColoredHadronization: <colour_closure> " + GetColourClosure() +
+        " needs the exit points and thermal partons: HadronizeSurface only");
   Event &event = pythia.event;
   event.reset();
   audit_ = ColourAudit();
@@ -491,7 +530,8 @@ void iColoredHadronization::OpenEnds(const Event &event,
 
 int iColoredHadronization::Reconnect(Event &event,
                                      const std::vector<int> &shower_of,
-                                     bool within_shower) {
+                                     bool within_shower,
+                                     const std::set<int> *only_tags) {
   // B2: join open colour ends with open anticolour ends, the pair with the
   // smallest invariant mass (the shortest string) first. The anticolour end
   // takes the colour end's tag. Never one gluon with itself.
@@ -507,6 +547,8 @@ int iColoredHadronization::Reconnect(Event &event,
       if (c.second == a.second)
         continue;
       if (within_shower && shower_of[c.second] != shower_of[a.second])
+        continue;
+      if (only_tags && (!only_tags->count(c.first) || !only_tags->count(a.first)))
         continue;
       cand.push_back({(event[c.second].p() + event[a.second].p()).m2Calc(),
                       c.second, a.second, c.first});
@@ -702,4 +744,235 @@ void iColoredHadronization::CollectHadrons(vector<shared_ptr<Hadron>> &hOut) {
                                        event[i].phi(), event[i].e(), x));
     ++ip;
   }
+}
+
+// ---------------------------------------------------------------------------
+// The surface closure (HadronizeSurface): iColored with deposition, the lines
+// that end in the medium closed with thermal partons from the freeze-out
+// surface ("Hybrid without recombination, with the colour flow known").
+
+void iColoredHadronization::HadronizeSurface(
+    const std::vector<SurfaceParton> &partons,
+    const std::vector<ThermalParton> &thermal,
+    vector<shared_ptr<Hadron>> &hOut) {
+  if (!IsSurfaceClosure())
+    throw std::runtime_error(
+        "iColoredHadronization: HadronizeSurface needs <colour_closure> surface, "
+        "surface_bridge or reconnect_surface, not " +
+        GetColourClosure());
+  ReseedForEvent();
+  try {
+    HadronizeSurfaceEvent(partons, thermal, hOut);
+  } catch (...) {
+    ++totals_.failed;
+    throw;
+  }
+  AddToTotals();
+}
+
+void iColoredHadronization::HadronizeSurfaceEvent(
+    const std::vector<SurfaceParton> &partons,
+    const std::vector<ThermalParton> &thermal,
+    vector<shared_ptr<Hadron>> &hOut) {
+  Event &event = pythia.event;
+  event.reset();
+  audit_ = ColourAudit();
+  last_partners_.clear();
+  std::vector<int> shower_of(1, -2);
+  std::vector<std::array<double, 4>> pos_of(1, {0., 0., 0., 0.});
+  // the medium markers: holes and removed partons (not hadronized)
+  std::set<int> medium_tags;
+  std::map<int, int> removed_by_acol;  // removed parton (index) by its anticolour
+  for (size_t k = 0; k < partons.size(); ++k) {
+    const auto &q = partons[k];
+    if (q.shower >= 0 && (q.pstat == -1 || q.removed)) {
+      if (q.pstat == -1) {
+        ++audit_.holes;
+        audit_.hole_energy += q.e;
+      } else {
+        ++audit_.deposited;
+        audit_.deposited_energy += q.e;
+        if (q.acol != 0 && !removed_by_acol.count(q.acol))
+          removed_by_acol[q.acol] = int(k);
+      }
+      if (q.col != 0) medium_tags.insert(q.col);
+      if (q.acol != 0) medium_tags.insert(q.acol);
+      continue;
+    }
+    if (q.shower >= 0 && q.pstat < 0) {
+      ++audit_.skipped;
+      continue;
+    }
+    if (q.shower < 0)
+      ++audit_.remnants;
+    else
+      ++audit_.partons;
+    event.append(q.id, 23, q.col, q.acol, q.px, q.py, q.pz, q.e);
+    shower_of.push_back(q.shower);
+    pos_of.push_back({q.t, q.x, q.y, q.z});
+  }
+
+  std::vector<int> cols, acols;
+  audit_.duplicate_tags = CountColourTags(event, cols, acols);
+  if (audit_.duplicate_tags > 0) {
+    if (!relabel_duplicates_)
+      throw std::runtime_error(
+          "iColoredHadronization: " + std::to_string(audit_.duplicate_tags) +
+          " duplicate colour tags; <colour_duplicates>relabel</colour_duplicates> "
+          "relabels them");
+    audit_.relabelled_tags = RelabelDuplicateTags(event);
+    cols.clear();
+    acols.clear();
+    CountColourTags(event, cols, acols);
+  }
+  audit_.unpaired_col = cols.size();
+  audit_.unpaired_acol = acols.size();
+  const bool has_open = !cols.empty() || !acols.empty();
+  Event before;
+  std::vector<int> shower_before;
+  if (has_open) {
+    before = event;
+    shower_before = shower_of;
+    std::map<int, int> col_at, acol_at;
+    OpenEnds(event, col_at, acol_at);
+    std::set<int> medium_open;  // open tags of medium ends
+    for (const auto &c : col_at) {
+      if (medium_tags.count(c.first)) {
+        medium_open.insert(c.first);
+        ++audit_.medium_ends;
+      } else {
+        ++audit_.beam_ends;
+      }
+    }
+    for (const auto &a : acol_at) {
+      if (medium_tags.count(a.first)) {
+        medium_open.insert(a.first);
+        ++audit_.medium_ends;
+      } else {
+        ++audit_.beam_ends;
+      }
+    }
+
+    if (closure_ == Closure::SurfaceBridge) {
+      // follow every open medium colour end through removed partons (colour
+      // tag -> the removed parton with that anticolour -> its colour ...);
+      // a line that comes back to an open anticolour of a hadronized parton
+      // is joined there, one that ends on a removed (anti)quark, on a hole or
+      // on nothing stays a medium end
+      for (const auto &c : std::map<int, int>(col_at)) {
+        if (!medium_open.count(c.first))
+          continue;
+        std::set<int> seen;
+        int cur = c.first;
+        while (true) {
+          auto r = removed_by_acol.find(cur);
+          if (r == removed_by_acol.end() || seen.count(r->second))
+            break;
+          seen.insert(r->second);
+          const int next = partons[r->second].col;
+          if (next == 0)
+            break;
+          auto a = acol_at.find(next);
+          if (a != acol_at.end()) {
+            if (a->second != c.second && medium_open.count(next)) {
+              event[a->second].acol(c.first);
+              ++audit_.bridged;
+              if (shower_of[a->second] != shower_of[c.second])
+                ++audit_.bridged_cross;
+              acol_at.erase(a);
+            }
+            break;
+          }
+          cur = next;
+        }
+      }
+    } else if (closure_ == Closure::ReconnectSurface) {
+      audit_.bridged += Reconnect(event, shower_of, true, &medium_open);
+    }
+
+    // thermal partners for the medium ends still open, in record order: an
+    // antiquark for an open colour, a quark for an open anticolour
+    OpenEnds(event, col_at, acol_at);
+    std::vector<char> used(thermal.size(), 0);
+    auto nearest = [&](int entry, bool quark) {
+      const auto &x = pos_of[entry];
+      int best = -1;
+      double d2min = 0.;
+      for (size_t i = 0; i < thermal.size(); ++i) {
+        const auto &t = thermal[i];
+        if (used[i] || (quark ? t.id <= 0 : t.id >= 0) || std::abs(t.id) > 5)
+          continue;
+        const double dt = t.t - x[0], dx = t.x - x[1], dy = t.y - x[2],
+                     dz = t.z - x[3];
+        const double d2 = dx * dx + dy * dy + dz * dz + dt * dt;
+        if (best < 0 || d2 < d2min) {
+          best = int(i);
+          d2min = d2;
+        }
+      }
+      return best;
+    };
+    std::vector<std::pair<int, int>> ends;  // (entry, +tag colour / -tag anticolour)
+    const int n_entries = event.size();
+    for (int i = 1; i < n_entries; ++i) {
+      const int c = event[i].col(), a = event[i].acol();
+      if (c != 0 && col_at.count(c) && col_at[c] == i && medium_open.count(c))
+        ends.push_back({i, c});
+      if (a != 0 && acol_at.count(a) && acol_at[a] == i && medium_open.count(a))
+        ends.push_back({i, -a});
+    }
+    for (const auto &end : ends) {
+      const int entry = end.first;
+      const bool want_quark = end.second < 0;  // open anticolour: a quark
+      const int k = nearest(entry, want_quark);
+      if (k < 0) {
+        ++audit_.medium_unclosed;
+        continue;
+      }
+      used[k] = 1;
+      const auto &t = thermal[k];
+      const double p2 = t.px * t.px + t.py * t.py + t.pz * t.pz;
+      const double m = std::sqrt(std::max(0., t.e * t.e - p2));
+      const int col = want_quark ? -end.second : 0;
+      const int acol = want_quark ? 0 : end.second;
+      event.append(t.id, 23, col, acol, t.px, t.py, t.pz, t.e, m);
+      shower_of.push_back(shower_of[entry]);
+      pos_of.push_back({t.t, t.x, t.y, t.z});
+      last_partners_.push_back({t.id, col, acol, k, event[entry].id(), t.e, t.px,
+                                t.py, t.pz, m, t.t, t.x, t.y, t.z});
+      ++audit_.surface_partners;
+      audit_.surface_partner_energy += t.e;
+    }
+    // beam ends (and medium ends without a partner): reconnect's chain, as in
+    // a vacuum event
+    CloseColourLines(event, shower_of, std::vector<ShowerParton>(),
+                     Closure::Reconnect);
+  }
+  cols.clear();
+  acols.clear();
+  CountColourTags(event, cols, acols);
+  if (cols.size() > 0 || acols.size() > 0)
+    throw std::runtime_error("Unpaired colors sent to Pythia");
+
+  RecordInput();
+  if (!pythia.next()) {
+    if (!has_open)
+      throw std::runtime_error(
+          "iColoredHadronization: Pythia could not hadronize the event (" +
+          std::to_string(event.size() - 1) + " partons in the record)");
+    ++audit_.retries;
+    last_partners_.clear();
+    audit_.surface_partners = 0;
+    audit_.surface_partner_energy = 0.;
+    event = before;
+    shower_of = shower_before;
+    CloseColourLines(event, shower_of, std::vector<ShowerParton>(), Closure::Fake);
+    RecordInput();
+    if (!pythia.next())
+      throw std::runtime_error(
+          "iColoredHadronization: Pythia could not hadronize the event, also "
+          "with soft end partons (" +
+          std::to_string(event.size() - 1) + " partons in the record)");
+  }
+  CollectHadrons(hOut);
 }

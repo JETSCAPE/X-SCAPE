@@ -61,12 +61,36 @@ With every mode but `fake` and `none`, a line still open after the partners (bro
 a hole of its own, e.g. by the liquefier) is joined across showers, and what is then left
 gets a soft end parton; both are counted.
 
+### The surface closure (iColored with deposition, offline)
+
+`surface`, `surface_bridge` and `reconnect_surface` close the lines of a deposition run ("Hybrid without
+recombination, with the colour flow known"). They act only through `HadronizeSurface` (PyJetscape
+`hadronize_partons_surface`, js-contrib `rehadronize_icolored.py --surface-from`); a job or `HadronizePartons`
+with one of them throws. The input is the tagged final partons with the point where each leaves the fluid,
+the partons a Hybrid deposition run took out (`<deposit_soft_ecut>`, marked as removed) and a list of thermal
+partons (HybridHadronization's sampler on the event's stored freeze-out surface, `thermal_partons_sample`).
+
+* Holes and removed partons are not hadronized. An open end of a hadronized parton whose tag sits on one of
+  them is a **medium end**; every other open end (e.g. towards the beam when there are no remnants) is a
+  **beam end**.
+* `surface`: every medium end gets its own thermal partner. `surface_bridge`: a line that runs through removed
+  gluons back to a hadronized parton is joined first (the removed gluons cut out). `reconnect_surface`: medium
+  ends are first joined within a shower, smallest invariant mass first.
+* A partner is the nearest unused thermal parton of the conjugate kind (an antiquark for an open colour, a
+  quark for an open anticolour; a gluon with both ends in the medium gets one of each), nearest in
+  dx^2 + dy^2 + dz^2 + dt^2 from the carrier's exit point, with its own momentum and mass (not the hole's).
+* Beam ends then go through `reconnect`'s chain, as in a vacuum event. The audit counts medium and beam ends,
+  joined pairs, partners and their energy, and medium ends left to the fallbacks (`medium_unclosed`).
+* The used partners (`GetLastSurfacePartners`) are written in HybridHadronization's medium-export format, so
+  the thermal return gives them back from the surface (status -841).
+
 ## XML
 
 ```xml
 <JetHadronization>
   <name>iColored</name>
-  <colour_closure>reconnect</colour_closure>    <!-- reconnect | reconnect_global | thermal | fake | none -->
+  <colour_closure>reconnect</colour_closure>    <!-- reconnect | reconnect_global | thermal | fake | none
+                                                     (surface | surface_bridge | reconnect_surface: offline only) -->
   <colour_duplicates>fail</colour_duplicates>   <!-- fail (the event throws) | relabel (a counted repair) -->
   <reseed_per_event>0</reseed_per_event>        <!-- 1: reseed Pythia every event (reproducible per event) -->
   <store_input>0</store_input>                  <!-- 1: keep the parton list handed to Pythia (PyJetscape) -->
