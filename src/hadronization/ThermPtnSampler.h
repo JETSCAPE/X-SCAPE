@@ -79,6 +79,12 @@ class ThermalPartonSampler {
   }
 
   /**
+   * @brief sample_3p1d: the cell's weight u.dsigma as the rest-frame dsigma_0 (invariant) instead of
+   * gamma dsigma'_0 - v.dsigma' (default false: as before).
+   */
+  void set_invariant_dsigma_u(bool on) { invariant_dsigma_u = on; }
+
+  /**
    * @brief Sets the brick dimensions.
    *
    * @param len_bri Length of the brick in fm.
@@ -347,6 +353,7 @@ class ThermalPartonSampler {
 
   // Flags
   bool SetNum, SetNumLight, SetNumStrange, ShuffleList;
+  bool invariant_dsigma_u = false;
 
   std::vector<std::vector<double>>
       CDFTabLight;  // Cumulative distribution for thermal light quarks
@@ -398,4 +405,4 @@ double getClosestCachedTemp(const Cache& cache, double targetTemp) {
   return closestTemp;
 }
 
-#endif  // THERMPTNSAMPLER_H
+#endif  // THERMPTNSAMPLER_H

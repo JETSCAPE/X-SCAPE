@@ -612,6 +612,7 @@ void ThermalPartonSampler::sample_3p1d(bool Cartesian_hydro) {
     // strange quarks from cache
     double dSigma_dot_u = CMSigma[0] * Vel[0] - CMSigma[1] * Vel[1] -
                           CMSigma[2] * Vel[2] - CMSigma[3] * Vel[3];
+    if (invariant_dsigma_u) dSigma_dot_u = CMSigma[0];  // u.dsigma: dsigma_0 in the rest frame
     // get the precomputed part of the Fermi-Dirac integrals for light and
     // strange quarks from cache closest to the temperature of the cell
     double TCacheLight =

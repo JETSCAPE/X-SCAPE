@@ -294,6 +294,17 @@ void HybridHadronization::InitTask() {
     if (negative_pass_content_ != "all" || negative_pass_own_stream_)
       JSINFO << "HybridHadronization: negative pass content " << negative_pass_content_
              << (negative_pass_own_stream_ ? ", own random streams" : "");
+    // <thermal_lab_flow>, <thermal_surface_tau> (hybrid_thermal_return): the thermal partons on a Milne
+    // (tau, eta_s) surface; both 0 (default): as before
+    for (auto& sw : {std::make_pair("thermal_lab_flow", &thermal_lab_flow_),
+                     std::make_pair("thermal_surface_tau", &thermal_surface_tau_)}) {
+      tinyxml2::XMLElement* e = GetXMLElement({"JetHadronization", sw.first}, false);
+      *sw.second = e != nullptr && GetXMLElementInt({"JetHadronization", sw.first}, false) == 1;
+    }
+    if (thermal_lab_flow_ || thermal_surface_tau_)
+      JSINFO << "HybridHadronization: thermal partons with the lab flow velocity and the invariant u.dsigma "
+             << (thermal_lab_flow_ ? "on" : "off") << ", surface elements times tau "
+             << (thermal_surface_tau_ ? "on" : "off");
     tinyxml2::XMLElement* nsm =
         GetXMLElement({"JetHadronization", "neg_string_mmin"}, false);
     if (nsm != nullptr)
@@ -986,6 +997,19 @@ void HybridHadronization::DoHadronization(
             cell_info.umu[2] / cell_info.umu[0],  // vy
             cell_info.umu[3] / cell_info.umu[0]   // vz
         };
+        if (!Cartesian_hydro && thermal_surface_tau_) {
+          // MUSIC's d3sigma_mu carry no factor tau (iSS: V = tau (u0 ds0 + u1 ds1 + u2 ds2 + u3 ds3 / tau))
+          for (int k = 4; k < 8; ++k) cell[k] *= cell_info.tau;
+        }
+        if (!Cartesian_hydro && thermal_lab_flow_) {
+          // MUSIC's u^mu is Milne (u^tau, u^x, u^y, tau u^eta): the lab velocity for the sampler's boost
+          const double ch = std::cosh(cell_info.eta), sh = std::sinh(cell_info.eta);
+          const double ut = ch * cell_info.umu[0] + sh * cell_info.umu[3];
+          const double uz = sh * cell_info.umu[0] + ch * cell_info.umu[3];
+          cell[9] = cell_info.umu[1] / ut;
+          cell[10] = cell_info.umu[2] / ut;
+          cell[11] = uz / ut;
+        }
         surface.emplace_back(std::move(cell));
       }
       if (use_cache)
@@ -1001,6 +1025,7 @@ void HybridHadronization::DoHadronization(
         rand_seed == 0 ? 0u : rand_seed + (unsigned int)totals_.samplings,
         hydro_Tc);
     part_samp.set_hypersurface(surf);
+    part_samp.set_invariant_dsigma_u(thermal_lab_flow_);
     if (boost_invariant) {
       part_samp.sample_2p1d(eta_max_boost_inv);
     } else {

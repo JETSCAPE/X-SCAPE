@@ -953,6 +953,10 @@
        <negative_pass_content>all</negative_pass_content>
        <!-- hybrid only: 1 = the negative pass draws from its own random streams (seeded from the positive stream's state, which is restored after it), so the positive hadrons do not depend on the negative pass; 0 = one stream, as before -->
        <negative_pass_own_stream>0</negative_pass_own_stream>
+       <!-- hybrid only (hybrid_thermal_return), thermal partons on a Milne (tau, eta_s) surface: 1 = the sampler boosts with the lab flow velocity (MUSIC's u^mu is Milne) and weights a cell by the invariant u.dsigma; 0 = as before -->
+       <thermal_lab_flow>0</thermal_lab_flow>
+       <!-- hybrid only: 1 = the surface elements times tau (MUSIC's d3sigma_mu carry none; iSS multiplies by tau); 0 = as before -->
+       <thermal_surface_tau>0</thermal_surface_tau>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
        <!-- Note that if the tag exists it cannot be empty (tinyxml produces a segfault) -->
        <LinesToRead>

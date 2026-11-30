@@ -26,7 +26,8 @@
 #include <string>
 #include <vector>
 
-// ThermalExport(), HoleExport(), <negative_pass_content>, <negative_pass_own_stream> (hybrid_thermal_return)
+// ThermalExport(), HoleExport(), <negative_pass_content>, <negative_pass_own_stream>, <thermal_lab_flow>,
+// <thermal_surface_tau> (hybrid_thermal_return)
 #define HYBRID_HAS_THERMAL_EXPORT 1
 
 using namespace Jetscape;
@@ -68,6 +69,11 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // Pythia's, seeded from the positive stream's state, which is restored afterwards), so the positive
   // hadrons do not depend on the negative pass; 0 (default): one stream, as before
   bool negative_pass_own_stream_ = false;
+  // <thermal_lab_flow>1: on a Milne surface the thermal sampler gets the lab flow velocity (MUSIC's u^mu is
+  // Milne) and the invariant u.dsigma (the rest-frame dsigma_0) as the cell's weight; 0 (default): as before
+  bool thermal_lab_flow_ = false;
+  // <thermal_surface_tau>1: the surface elements times tau (MUSIC's d3sigma_mu carry none); 0 (default): as before
+  bool thermal_surface_tau_ = false;
   int sample_ = 0;          // the sample being hadronized (0: the event's)
   int n_frag_xml_ = 1;      // <JetHadronization><n_frag>
   bool resample_per_sample_ = true;  // <resample_per_sample>
