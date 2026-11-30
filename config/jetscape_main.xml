@@ -944,6 +944,10 @@
        <scale_negative_hadrons>1</scale_negative_hadrons>
        <!-- hybrid only, diagnostic: > 0 = print every Pythia hadron above this pT (GeV) at |eta| < 1 with the input partons of its string, both passes (lines HybridStringDebug); 0 = off -->
        <debug_string_pt>0</debug_string_pt>
+       <!-- hybrid only, diagnostic: 1 = log every input parton of the negative pass (hole, thermal hole with its use in the positive pass, recombination extra; lines HybridNegInput) and every baryon formed from a junction in stringprep (lines HybridJunctionBaryon); prints only; 0 = off -->
+       <debug_bookkeeping>0</debug_bookkeeping>
+       <!-- hybrid only: a junction whose three legs are all shared with other junctions is cut out in stringprep by splitting the gluon next to it on each leg; the three quarks become one baryon with their invariant mass (no Wigner or distance check) only up to this mass (GeV); heavier, they go to Pythia as a junction with three one-quark legs (a Y-shaped string); <= 0 = always one baryon (the original, which makes baryons up to ~25 GeV that decay isotropically into hard hadrons) -->
+       <junction_baryon_mmax>2.0</junction_baryon_mmax>
        <!-- hybrid only: 1 = thermal partons from the brick or the hydro's surface, as before; 0 = the medium is ignored, as without a hydro: no thermal partons, partons propagated as in vacuum (e.g. a vacuum p+p reference in a chain whose events may have a fluid) -->
        <thermal_partons>1</thermal_partons>
        <!-- hybrid only: 1 = the negative partons (holes, thermal holes) are strung among themselves before the negative pass, each quark with an antiquark nearby in rapidity (string mass at least neg_string_mmin GeV), gluons in the nearest string, and the pass runs without recombination, so no fake partons at rest are needed; every thermal hole is hadronized (the original pass drops the holes of thermal partons used in the positive pass's recombination); 0 = the original negative pass (recombination among the holes, string repair with fake partons at rest, which hands energy between strings and makes hard negative hadrons) -->
