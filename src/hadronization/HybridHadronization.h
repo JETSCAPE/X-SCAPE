@@ -29,6 +29,7 @@
 // ThermalExport(), HoleExport(), <negative_pass_content>, <negative_pass_own_stream>, <null_test_holes>
 // (hybrid_thermal_return)
 #define HYBRID_HAS_THERMAL_EXPORT 1
+#define HYBRID_HAS_SOFT_EXPORT 1
 
 using namespace Jetscape;
 
@@ -54,13 +55,22 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   //   E, px, py, pz, t, x, y, z (lab, where it was sampled on the surface / made), mass, status
   // HoleExport(): the negative partons handed to Hybrid (LBT's holes):
   //   sample, pid, E, px, py, pz, t0, x0, y0, z0 (as handed in), t, x, y, z (free-streamed to Tc), mass
+  // SoftExport() (<deposit_soft_ecut> > 0): the positive partons taken out of Hybrid's list as soft:
+  //   sample, pid, E, px, py, pz, t0, x0, y0, z0 (as handed in), t, x, y, z (free-streamed to Tc), mass,
+  //   E* (energy in the rest frame of the fluid cell at the exit), vx, vy, vz (that cell's velocity)
   static constexpr int ThermalExportCols = 13;
   static constexpr int HoleExportCols = 15;
+  static constexpr int SoftExportCols = 19;
   const std::vector<double>& ThermalExport() const { return thermal_export_; }
   const std::vector<double>& HoleExport() const { return hole_export_; }
+  const std::vector<double>& SoftExport() const { return soft_export_; }
 
  private:
-  std::vector<double> thermal_export_, hole_export_;
+  std::vector<double> thermal_export_, hole_export_, soft_export_;
+  // <deposit_soft_ecut> E > 0 (T3, hybrid_thermal_return): a positive parton that started inside the fluid (T > Tc
+  // where it was handed in) and whose energy in the rest frame of the cell where it leaves the fluid is below E [GeV]
+  // is taken out of Hybrid's list (SoftExport(); returned elsewhere as thermal hadrons). 0 (default): as before
+  double deposit_soft_ecut_ = 0.;
   // <negative_pass_content> what Hybrid's own negative pass hadronizes: "all" (default: LBT's holes, the
   // thermal holes, the recombination extras), "lbt" (LBT's holes only; the energy factor then balances
   // them alone), "none" (no negative pass)
@@ -120,7 +130,9 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          surfaces_finder = 0, remnants = 0, recoils_stripped = 0,
          extra_samples = 0, extra_failed = 0,
          hadrons = 0, hadrons_shth = 0, hadrons_neg = 0,
-         neg_strings = 0, neg_untagged = 0, neg_partons = 0, null_events = 0;
+         neg_strings = 0, neg_untagged = 0, neg_partons = 0, null_events = 0, soft_n = 0, soft_inside = 0,
+         soft_considered = 0;
+    double soft_e = 0., soft_e_considered = 0.;
     double null_max_net = 0.;
     // the negative hadrons' energy factor, over all negative passes (every
     // sample): passes with a factor, without (factor < 0: left as they are),

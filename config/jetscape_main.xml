@@ -955,6 +955,8 @@
        <negative_pass_own_stream>0</negative_pass_own_stream>
        <!-- hybrid only, debug: 1 = null test, only the negative partons and a positive copy of each (same flavour, four-momentum, creation point, untagged) are hadronized; 0 = as before -->
        <null_test_holes>0</null_test_holes>
+       <!-- hybrid only (T3): a positive parton that started inside the fluid and whose energy in the rest frame of the cell where it leaves the fluid is below this [GeV] is taken out of Hybrid's list and exported (returned as thermal hadrons elsewhere); 0 = off -->
+       <deposit_soft_ecut>0</deposit_soft_ecut>
        <!-- hybrid only, thermal partons on a 3+1D (Milne) hydro surface; both 0 = the original sampling. thermal_lab_flow: 1 = the surface four-velocity (u^tau, u^x, u^y, tau u^eta, as MUSIC gives it) is converted to the lab frame with the cell's eta_s and a cell's parton number comes from its rest-frame volume u.dsigma; 0 = the Milne components used as lab velocity (v_z about 0 at every eta_s for Bjorken flow, so forward cells emit mid-rapidity partons) and the number times an extra gamma. thermal_surface_tau: 1 = the surface element times tau (MUSIC's d3sigma_mu carry no tau; iSS multiplies it in); 0 = without it -->
        <thermal_lab_flow>1</thermal_lab_flow>
        <thermal_surface_tau>1</thermal_surface_tau>

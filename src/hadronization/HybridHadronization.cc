@@ -24,6 +24,7 @@
 #include "FluidDynamics.h"
 #include "FluidCellInfo.h"
 #include "SurfaceCellInfo.h"
+#include <array>
 #include "FluidEvolutionHistory.h"
 #include "JetScapeSignalManager.h"
 #include "HardProcess.h"
@@ -294,6 +295,13 @@ void HybridHadronization::InitTask() {
     if (negative_pass_content_ != "all" || negative_pass_own_stream_)
       JSINFO << "HybridHadronization: negative pass content " << negative_pass_content_
              << (negative_pass_own_stream_ ? ", own random streams" : "");
+    {
+      tinyxml2::XMLElement* e = GetXMLElement({"JetHadronization", "deposit_soft_ecut"}, false);
+      if (e != nullptr) e->QueryDoubleText(&deposit_soft_ecut_);
+      if (deposit_soft_ecut_ > 0.)
+        JSINFO << "HybridHadronization: T3: positive partons that started inside the fluid with a rest-frame energy "
+                  "below " << deposit_soft_ecut_ << " GeV at their exit are taken out (SoftExport)";
+    }
     {
       tinyxml2::XMLElement* e = GetXMLElement({"JetHadronization", "null_test_holes"}, false);
       null_test_holes_ = e != nullptr && GetXMLElementInt({"JetHadronization", "null_test_holes"}, false) == 1;
@@ -758,6 +766,7 @@ void HybridHadronization::DoHadronization(
   if (sample_ == 0) {  // the event's first (or only) fragmentation sample
     thermal_export_.clear();
     hole_export_.clear();
+    soft_export_.clear();
   }
   double energy_hadrons =
       0.;  // needed for the kinetic scaling of the negative hadrons
@@ -1136,6 +1145,9 @@ void HybridHadronization::DoHadronization(
     }
   }
 
+  // <deposit_soft_ecut>: the soft partons (inside the fluid at the start, rest-frame energy at the exit below the cut)
+  std::vector<char> soft_out(HH_shower.num(), 0);
+  std::vector<std::array<double, 8>> soft_info(HH_shower.num());  // t0 x0 y0 z0, E*, vx vy vz
   // checking to see if partons are inside medium, and if so then propagate all
   // partons to hypersurface! also can propagate by part_prop time
   for (int i_sh = 0; i_sh < HH_shower.num(); ++i_sh) {
@@ -1163,6 +1175,21 @@ void HybridHadronization::DoHadronization(
           t_dif = delta_t * double(i);
         }
         ++i;
+      }
+    }
+    if (deposit_soft_ecut_ > 0. && inhydro) {
+      ++totals_.soft_considered;
+      totals_.soft_e_considered += HH_shower[i_sh].e();
+      if (t_dif > 0.) {  // started above Tc: was inside the fluid; check_fluid_info_ptr is the exit cell
+        ++totals_.soft_inside;
+        const double ux = check_fluid_info_ptr->vx, uy = check_fluid_info_ptr->vy, uz = check_fluid_info_ptr->vz;
+        const double v2 = ux * ux + uy * uy + uz * uz;
+        const double g = v2 < 1. ? 1. / std::sqrt(1. - v2) : 1.;
+        const double estar = g * (HH_shower[i_sh].e() - ux * HH_shower[i_sh].px() - uy * HH_shower[i_sh].py() -
+                                  uz * HH_shower[i_sh].pz());
+        soft_info[i_sh] = {HH_shower[i_sh].x_t(), HH_shower[i_sh].x(), HH_shower[i_sh].y(), HH_shower[i_sh].z(),
+                           estar, ux, uy, uz};
+        if (estar < deposit_soft_ecut_) soft_out[i_sh] = 1;
       }
     }
     double max_t_dif = std::max(t_dif, part_prop);
@@ -1209,6 +1236,27 @@ void HybridHadronization::DoHadronization(
     // neg_ptns[i_sh].x_t();
   }
 
+  if (deposit_soft_ecut_ > 0. && inhydro) {  // take the soft partons out (SoftExport())
+    parton_collection kept;
+    int removed_before_remnant = 0;
+    for (int i = 0; i < HH_shower.num(); ++i) {
+      if (soft_out[i]) {
+        HHparton& q = HH_shower[i];
+        const auto& f = soft_info[i];
+        for (double v : {double(sample_), double(q.id()), q.e(), q.px(), q.py(), q.pz(), f[0], f[1], f[2], f[3],
+                         q.x_t(), q.x(), q.y(), q.z(), q.mass(), f[4], f[5], f[6], f[7]})
+          soft_export_.push_back(v);
+        ++totals_.soft_n;
+        totals_.soft_e += q.e();
+        total_shower_energy -= q.e();
+        if (i < first_remnant) ++removed_before_remnant;
+      } else {
+        kept.add(HH_shower[i]);
+      }
+    }
+    if (first_remnant != std::numeric_limits<int>::max()) first_remnant -= removed_before_remnant;
+    HH_shower = kept;
+  }
   for (int i = 0; i < neg_ptns.num(); ++i) {  // HoleExport()
     HHparton& q = neg_ptns[i];
     HHparton& q0 = neg_ptns_in[i];
@@ -1725,6 +1773,10 @@ void HybridHadronization::FinishTask() {
          << " GeV), extra samples " << t.extra_samples << " (not hadronized "
          << t.extra_failed << "), beam remnants " << t.remnants
          << ", recoils without colour " << t.recoils_stripped;
+  if (deposit_soft_ecut_ > 0.)
+    JSINFO << "HybridHadronization:   soft partons (<deposit_soft_ecut> " << deposit_soft_ecut_ << " GeV): "
+           << t.soft_n << " of " << t.soft_considered << " positive partons (" << t.soft_inside
+           << " started inside the fluid), energy " << t.soft_e << " of " << t.soft_e_considered << " GeV";
   if (null_test_holes_)
     JSINFO << "HybridHadronization:   null test (<null_test_holes>1): " << t.null_events
            << " events of holes and their positive copies only; largest |net E, px, py, pz| handed in "
