@@ -106,7 +106,11 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          // the liquefier's partons skipped (pstat -11, -13, -17), positive
          // passes without partons (thermal flags reset), negative passes whose
          // energy factor is not finite (hadrons left as they are)
-         liquefier_skipped = 0, empty_positive = 0, neg_scale_nonfinite = 0;
+         liquefier_skipped = 0, empty_positive = 0, neg_scale_nonfinite = 0,
+         // passes whose partons are all colour singlets (e.g. one photon after
+         // deposition): no strings, no recombination, the singlets go out as
+         // they are (positive, negative pass)
+         singlets_only_pos = 0, singlets_only_neg = 0;
     double liquefier_skipped_e = 0.;
     // the negative hadrons' energy factor, over all negative passes (every
     // sample): passes with a factor, without (factor < 0: left as they are),

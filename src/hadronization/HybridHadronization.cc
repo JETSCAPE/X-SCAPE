@@ -1383,12 +1383,27 @@ void HybridHadronization::DoHadronization(
         HH_showerptns.remove(i_show);
       }
 
+      // only colour singlets in this pass (e.g. a photon left after every
+      // coloured parton was deposited or skipped): nothing to string or to
+      // recombine (stringform() and recomb() read HH_showerptns[...] unchecked
+      // and would throw); the singlets in HH_hadrons go through invoke_py()
+      // and the output below as usual, no thermal parton is borrowed
+      const bool singlets_only = (HH_showerptns.num() == 0);
+      if (singlets_only && attempt_num == 0) {
+        if (pos_ptn == 1)
+          ++totals_.singlets_only_pos;
+        else
+          ++totals_.singlets_only_neg;
+      }
+
       // setting up the strings appropriately for showers - assumes that color
       // tags are set. if there are colored particles without set color tags, it
       // will dump those partons in particular into a single string
       int num_strings = 0;
-      stringform();
-      num_strings = HH_showerptns[HH_showerptns.num() - 1].string_id();
+      if (!singlets_only) {
+        stringform();
+        num_strings = HH_showerptns[HH_showerptns.num() - 1].string_id();
+      }
 
       // last attempt in hadronization is done without recombination
       double sh_recofactor_store = sh_recofactor;
@@ -1404,7 +1419,8 @@ void HybridHadronization::DoHadronization(
       }
 
       // running recombination
-      recomb();
+      if (!singlets_only)
+        recomb();
       sh_recofactor = sh_recofactor_store;
 
       // function to prepare strings for input into PYTHIA8
@@ -1655,6 +1671,8 @@ void HybridHadronization::EndSamples() {
     totals_.liquefier_skipped_e = t.liquefier_skipped_e;
     totals_.empty_positive = t.empty_positive;
     totals_.neg_scale_nonfinite = t.neg_scale_nonfinite;
+    totals_.singlets_only_pos = t.singlets_only_pos;
+    totals_.singlets_only_neg = t.singlets_only_neg;
     in_extra_samples_ = false;
   }
   sample_ = 0;
@@ -1695,6 +1713,10 @@ void HybridHadronization::FinishTask() {
   if (t.empty_positive)
     JSINFO << "HybridHadronization:   positive passes without partons (all samples): " << t.empty_positive
            << " (thermal partons' flags reset, no thermal holes from them)";
+  if (t.singlets_only_pos || t.singlets_only_neg)
+    JSINFO << "HybridHadronization:   passes with colour singlets only (all samples): positive "
+           << t.singlets_only_pos << ", negative " << t.singlets_only_neg
+           << " (no strings, no recombination; the singlets go out as they are)";
   JSINFO << "HybridHadronization:   junctions with all three legs shared (all samples): " << t.junction_baryons
          << " made one baryon, " << t.junction_strings << " a Y-shaped string (<junction_baryon_mmax> "
          << junction_baryon_mmax_ << " GeV)";
