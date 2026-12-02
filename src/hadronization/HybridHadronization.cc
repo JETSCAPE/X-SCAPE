@@ -782,6 +782,7 @@ void HybridHadronization::DoHadronization(
     const EvolutionHistory& bulk_info = hydro_ptr->get_bulk_info();
     hydro_tau0_ = 0.;
     hydro_ptr->GetHydroStartTime(hydro_tau0_);  // bug item 16: no lookup before it ends the propagation
+    hydro_tau_max_ = bulk_info.get_data_size() > 0 ? bulk_info.TauMax() : 0.;
 
     boost_invariant = bulk_info.is_boost_invariant();
     Cartesian_hydro = bulk_info.is_Cartesian();
@@ -1617,12 +1618,18 @@ vector<shared_ptr<Parton>> HybridHadronization::BeamRemnants() {
 // The time a parton moves on its straight line (velocity vel) to Hybrid's hadronization surface in a hydro: steps
 // of <Eloss><deltaT> until the cell temperature is at or below Tc. A parton not above Tc at its first lookup is
 // outside the fluid and stays where it is (time 0), as in vacuum.
-// Bug item 16: the hydro has no cells before its start time tau0, and a lookup there gives T = 0. The original loop
-// read that as "outside the fluid" at the first step, so a parton handed over before the hydro's start (in A+A with
-// initial-state radiation, e.g. soft partons that never interacted) was never moved, even when its line crosses
-// fluid above Tc. Steps before the start (tau = sqrt(t^2 - z^2) < tau0 on the line) are now skipped without a
-// lookup; from the first step at tau >= tau0 the rule above holds. Partons at tau >= tau0 when handed over are
-// treated exactly as before. A line that does not reach tau0 within kMaxSteps steps (along the beam) stays put.
+// Bug item 16. The hydro has no cells before its start time tau0 (a lookup there gives T = 0), and a fluid fed by
+// sources (3dMCGlauber's strings) is still building up after tau0: at the first step after it a parton's cell can
+// be below Tc although its line crosses fluid above Tc a little later (more so away from mid-rapidity). The
+// original loop read both as "outside the fluid", so a parton handed over before the start (A+A with initial-state
+// radiation: mostly soft partons of the hard process that never interacted) was never moved. Now, for a parton
+// handed over before the start (tau = sqrt(t^2 - z^2) < tau0 at its hand-over point):
+//   1. the steps with tau < tau0 on its line are skipped without a lookup;
+//   2. from the first step at tau >= tau0 its line is followed while T <= Tc, until it meets fluid above Tc;
+//      if it does not before the end of the stored evolution (tau > its last time), it stays where it was;
+//   3. from there the rule above holds (propagated until T <= Tc).
+// Counted per run: before the start; propagated at the first step after tau0; propagated after following the line
+// (step 2); never in fluid above Tc. A parton handed over at tau >= tau0 is treated exactly as before.
 double HybridHadronization::TimeToSurface(HHparton& p, const double vel[3], long& n_before, long& n_moved) {
   constexpr int kMaxSteps = 100000;
   int i = 0;
@@ -1640,8 +1647,24 @@ double HybridHadronization::TimeToSurface(HHparton& p, const double vel[3], long
       }
     }
   }
-  const int i0 = i;
   std::unique_ptr<FluidCellInfo> check_fluid_info_ptr;
+  if (i > 0) {
+    // step 2 above: follow the line while T <= Tc, bounded by the end of the stored evolution
+    const int i_start = i;
+    while (true) {
+      const double tn = p.x_t() + delta_t * double(i), zn = p.z() + vel[2] * delta_t * double(i);
+      if (hydro_tau_max_ <= 0. || tn * tn - zn * zn > hydro_tau_max_ * hydro_tau_max_ || i >= kMaxSteps)
+        return 0.;
+      GetHydroCellSignal(tn, p.x() + vel[0] * delta_t * double(i), p.y() + vel[1] * delta_t * double(i), zn,
+                         check_fluid_info_ptr);
+      if (check_fluid_info_ptr->temperature > hydro_Tc)
+        break;
+      ++i;
+    }
+    if (i > i_start)
+      ++totals_.before_start_late;
+  }
+  const int i0 = i;
   double t_dif = 0.;
   double temp = 999999.;
   while (temp > hydro_Tc) {
@@ -1737,11 +1760,15 @@ void HybridHadronization::FinishTask() {
     JSINFO << "HybridHadronization:   passes with colour singlets only (all samples): positive "
            << t.singlets_only_pos << ", negative " << t.singlets_only_neg
            << " (no strings, no recombination; the singlets go out as they are)";
-  if (t.before_start_pos || t.before_start_neg)
+  if (t.before_start_pos || t.before_start_neg) {
+    const long nb = t.before_start_pos + t.before_start_neg,
+               nm = t.before_start_moved_pos + t.before_start_moved_neg;
     JSINFO << "HybridHadronization:   partons handed over before the hydro's start (tau0 " << hydro_tau0_
-           << " fm/c): positive " << t.before_start_pos << " (" << t.before_start_moved_pos
-           << " then propagated through fluid above Tc), negative " << t.before_start_neg << " ("
-           << t.before_start_moved_neg << ")";
+           << " fm/c): " << nb << " (positive " << t.before_start_pos << ", negative " << t.before_start_neg
+           << "); propagated at the first step after tau0 " << nm - t.before_start_late
+           << ", propagated after following the line " << t.before_start_late
+           << ", never in fluid above Tc (left as in vacuum) " << nb - nm;
+  }
   JSINFO << "HybridHadronization:   junctions with all three legs shared (all samples): " << t.junction_baryons
          << " made one baryon, " << t.junction_strings << " a Y-shaped string (<junction_baryon_mmax> "
          << junction_baryon_mmax_ << " GeV)";

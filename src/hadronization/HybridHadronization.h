@@ -95,6 +95,8 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   double neg_string_mmin_ = 1.0;
   // the hydro's start time (FluidDynamics::GetHydroStartTime, per event); 0: unknown, no lookup is skipped
   double hydro_tau0_ = 0.;
+  // the end of the stored evolution (EvolutionHistory::TauMax, per event); 0: unknown
+  double hydro_tau_max_ = 0.;
   // the run's totals, printed by FinishTask
   struct HybridTotals {
     long events = 0, failed = 0, failed_neg = 0, retries = 0, fakes = 0,
@@ -115,7 +117,9 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          singlets_only_pos = 0, singlets_only_neg = 0,
          // partons handed over before the hydro's start (tau < tau0 on their line; positive, negative pass),
          // and of them those that then met fluid above Tc and were propagated to the surface (bug item 16)
-         before_start_pos = 0, before_start_neg = 0, before_start_moved_pos = 0, before_start_moved_neg = 0;
+         before_start_pos = 0, before_start_neg = 0, before_start_moved_pos = 0, before_start_moved_neg = 0,
+         // of them, those that met fluid above Tc only after the first step at tau >= tau0 (followed on)
+         before_start_late = 0;
     double liquefier_skipped_e = 0.;
     // the negative hadrons' energy factor, over all negative passes (every
     // sample): passes with a factor, without (factor < 0: left as they are),
