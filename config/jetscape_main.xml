@@ -432,8 +432,8 @@
 
     <Lbt>
       <name> Lbt </name>
-      <!-- 1 (default): LBT's partons carry the tags of the colour flow (needed by iColored's colour closure); 0: no tags (col = acol = 0, as before 2026-10-21), e.g. for HybridHadronization as in JETSCAPE -->
-      <colour_tags>1</colour_tags>
+      <!-- 0 (default): LBT's partons carry no colour tags (col = acol = 0), as in JETSCAPE and X-SCAPE main, and as HybridHadronization assumes; 1: they carry the tags of the colour flow, an experimental extension needed by iColored's colour closure (<JetHadronization><colour_closure>) when iColored runs with LBT. Default 0 (1 from 2026-10-21 to 2026-12-02 on this line of development); not a bug fix. No random number is involved: the kinematics are the same either way -->
+      <colour_tags>0</colour_tags>
       <!--Directory holding the LBT data tables. If omitted (recommended), it is
           resolved from the LBT_TABLES_PATH env var, else
           $XSCAPE_DATA_DIR/LBT-tables, else ./LBT-tables. Add an explicit path

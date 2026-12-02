@@ -419,11 +419,11 @@ class LBT
   // A new colour tag: from the event's HardProcess::NextColorTag (unique in
   // the event), or ++MaxColor without a hard process.
   unsigned int NewColorTag();
-  // <Eloss><Lbt><colour_tags> 0: LBT's partons get no colour tags (col = acol
-  // = 0, as before X-SCAPE 4f644df7, e.g. for HybridHadronization as in
-  // JETSCAPE); 1 (default): the tags of the colour flow. No random number is
-  // involved, the kinematics are the same either way.
-  bool colour_tags_ = true;
+  // <Eloss><Lbt><colour_tags> 0 (default): LBT's partons get no colour tags
+  // (col = acol = 0, as in JETSCAPE and before X-SCAPE 4f644df7); 1
+  // (experimental): the tags of the colour flow, needed by iColored's colour
+  // closure. No random number is involved, the kinematics are the same either way.
+  bool colour_tags_ = false;
   // The colour flow of the elastic scattering of slot i (jet-in flavour kin)
   // into slot i (jet-out), slot j (recoil) and the hole j, after flavor().
   void scatterColors(int CT, int kin, int i, int j);

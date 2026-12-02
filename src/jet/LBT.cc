@@ -308,12 +308,13 @@ void LBT::InitTask() {
   {
     tinyxml2::XMLElement *ct =
         GetXMLElement({"Eloss", "Lbt", "colour_tags"}, false);
+    // default (no tag) 0: no colour tags, as in JETSCAPE; 1 is an experimental opt-in
     colour_tags_ =
-        ct == nullptr ||
+        ct != nullptr &&
         GetXMLElementInt({"Eloss", "Lbt", "colour_tags"}, false) == 1;
-    if (!colour_tags_)
-      JSINFO << "LBT: no colour tags on its partons (<colour_tags> 0, as "
-                "before the colour flow)";
+    if (colour_tags_)
+      JSINFO << "LBT: its partons carry the colour flow's tags (<colour_tags> 1, "
+                "experimental; needed by iColored's colour closure)";
   }
   tStart = GetXMLElementDouble({"Eloss", "tStart"});
   ModificationFactor = GetXMLElementDouble({"Eloss", "ModificationFactor"});
