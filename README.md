@@ -50,10 +50,14 @@ is in [RELEASE_NOTES.md](RELEASE_NOTES.md).
   A worked example that runs from the XML alone is
   `config/jetscape_user_AuAu_2stage_MUSIC2_hadrons.xml` (see
   [Two-stage hydro and MUSIC4GPU from XML](#two-stage-hydro-and-music4gpu-from-xml) below).
-- **O+O with initial-state radiation**: 3dMCGlauber, PythiaIsrGun and iMATTER, MUSIC, Matter and
-  LBT, and iColored hadronization through the jets' colour flow, all from the XML
-  (`<Hard><ISR>`): [O+O with ISR](https://jhputschke.github.io/js-contrib/run/oo-isr/),
+- **O+O with initial-state radiation**: 3dMCGlauber, PythiaIsrGun and iMATTER, MUSIC, Matter (and
+  LBT, with its colour tags as an experimental opt-in), and iColored hadronization through the
+  jets' colour flow, all from the XML (`<Hard><ISR>`):
+  [O+O with ISR](https://jhputschke.github.io/js-contrib/run/oo-isr/),
   [docs/README_ColourFlow.md](docs/README_ColourFlow.md).
+- **HybridHadronization fixes**: the bug fixes of Hybrid on 3+1D hydro, their switches and
+  defaults, and how to run the original design:
+  [docs/README_HadronizationFixes.md](docs/README_HadronizationFixes.md).
 - **Extra hard scatterings** (`<extraHard>`, with a minimum-bias mode):
   [Extra hard scatterings](https://jhputschke.github.io/js-contrib/run/extra-hard/).
 - **Parallel showers**: the showers of one event on OpenMP threads (`<Eloss><nThreads>`), with
@@ -100,6 +104,7 @@ In this repository:
 | [RELEASE_NOTES.md](RELEASE_NOTES.md) | Changes since X-SCAPE 2.1 |
 | [docs/README_MUSIC4GPU.md](docs/README_MUSIC4GPU.md) | The GPU hydro: build, OpenMP defaults, settings, two-stage hydro with `runJetscape` |
 | [docs/README_ColourFlow.md](docs/README_ColourFlow.md) | Colour flow through Matter and LBT, and iColored hadronization |
+| [docs/README_HadronizationFixes.md](docs/README_HadronizationFixes.md) | HybridHadronization's bug fixes and switches, LBT's colour tags as an opt-in, the original design |
 | [docs/README_Launcher.md](docs/README_Launcher.md) | Many jobs in parallel from one build or install |
 | [docs/README_BulkFast.md](docs/README_BulkFast.md) | `FastRootBulkWriter`: hydro evolution to ROOT |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute, and the optional git hook that formats staged files before each commit (`bin/setup-hooks.sh`) |
@@ -307,7 +312,7 @@ To use the ISR shower of iMatter, please make sure that the environment variable
 
 After using 3DGlauber support to compile JETSCAPE, one can use `./PythiaIsrTest` (in the build directory) to run iMatter and 3DGlauber which uses the xml user file `config/jetscape_user_iMATTERMCGlauber.xml`. For running 3DGlauber with Hydro (Music) please see [3DGlauber](https://github.com/JETSCAPE/X-SCAPE/wiki/3DGlauber,-MUSIC,-iSS-and-Initial-State-Radiation).
 
-The ISR chain with jet energy loss in the medium (Matter + LBT) and the jets hadronized through their colour flow (`iColoredHadronization`) runs from the XML alone (`<Hard><ISR>`): `config/jetscape_user_OO_ISR_MatterLBT_iColored.xml`. How the colour tags of Matter and LBT and the closure of the colour lines that end in the medium (`<JetHadronization><colour_closure>`) work is in [docs/README_ColourFlow.md](docs/README_ColourFlow.md).
+The ISR chain with jet energy loss in the medium (Matter + LBT, LBT's colour tags switched on with `<Eloss><Lbt><colour_tags>1`) and the jets hadronized through their colour flow (`iColoredHadronization`) runs from the XML alone (`<Hard><ISR>`): `config/jetscape_user_OO_ISR_MatterLBT_iColored.xml`. How the colour tags of Matter and LBT and the closure of the colour lines that end in the medium (`<JetHadronization><colour_closure>`) work is in [docs/README_ColourFlow.md](docs/README_ColourFlow.md).
 
 ### Electron-Proton Gun
 

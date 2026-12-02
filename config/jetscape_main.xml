@@ -891,8 +891,9 @@
   <!-- Jet Hadronization Module -->
    <JetHadronization>
        <name>colored/colorless/hybrid</name>
+       <!--colorless only: 1 = recoil partons (pstat 1) are hadronized and holes (pstat -1) in a negative pass; 0 = without them-->
        <take_recoil>1</take_recoil>
-       <!--colorless only: 1 = shift pz by 4 lambdaQCD for every pair of partons closer than that (as before), 0 = no shift-->
+       <!--colorless only: 1 = shift pz by 4 lambdaQCD for every pair of partons closer than that (as before), 0 = no shift. Default 1 (as released); the shift adds energy (bug item 9 of the Hybrid bug report, docs/README_HadronizationFixes.md)-->
        <close_pair_shift>1</close_pair_shift>
        <!--use eCMforHadronization only for pp collisions to introduce beam partons-->
        <!--recommended value for e+e- and AA = 0-->
@@ -930,9 +931,9 @@
        <store_input>0</store_input>
        <!-- iColored only: duplicated colour tags in the parton list (a tag used more than once as a colour or as an anticolour): fail = the event throws (default), relabel = the extra uses get new tags (a repair, counted in the colour audit) -->
        <colour_duplicates>fail</colour_duplicates>
-       <!-- iColored only: how the colour lines that end in the medium (holes, pstat -1, of LBT or of Matter's recoils) or are broken otherwise are closed: reconnect = join the open ends within a shower by the shortest string, the holes' medium partners for the rest (default); reconnect_global = join across showers too; thermal = every hole's medium partner; fake = soft (anti)quarks along the beam; none = throw on an open line. See js-contrib docs/Plans/PLAN_lbt_colour_tags.md -->
+       <!-- iColored only: how the colour lines that end in the medium (holes, pstat -1, of LBT or of Matter's recoils) or are broken otherwise are closed: reconnect = join the open ends within a shower by the shortest string, the holes' medium partners for the rest (default); reconnect_global = join across showers too; thermal = every hole's medium partner; fake = soft (anti)quarks along the beam; none = throw on an open line. See js-contrib docs/Plans/PLAN_lbt_colour_tags.md With Matter alone (no LBT, no recoils) no line ends in the medium and it never acts; with LBT it needs <Eloss><Lbt><colour_tags>1 (experimental) -->
        <colour_closure>reconnect</colour_closure>
-       <!-- hybrid only: 1 = add the beam remnants of the hard scatterings (3dMCGlauber's remnant momentum shared among them, as iColored does); 0 = none, open colour ends are closed with thermal or fake partons -->
+       <!-- hybrid only: 1 = add the beam remnants of the hard scatterings (3dMCGlauber's remnant momentum shared among them, as iColored does); 0 = none, open colour ends are closed with thermal or fake partons Default 0 (as released): an option of the chain with initial-state radiation -->
        <beam_remnants>0</beam_remnants>
        <!-- hybrid only: 1 = recoil partons (pstat 1, e.g. LBT's) enter without colour tags, as Hybrid's string building assumes; 0 = keep their tags -->
        <strip_recoil_colour>0</strip_recoil_colour>
@@ -948,16 +949,17 @@
        <debug_string_pt>0</debug_string_pt>
        <!-- hybrid only, diagnostic: 1 = log every input parton of the negative pass (hole, thermal hole with its use in the positive pass, recombination extra; lines HybridNegInput) and every baryon formed from a junction in stringprep (lines HybridJunctionBaryon); prints only; 0 = off -->
        <debug_bookkeeping>0</debug_bookkeeping>
-       <!-- hybrid only: a junction whose three legs are all shared with other junctions is cut out in stringprep by splitting the gluon next to it on each leg; the three quarks become one baryon with their invariant mass (no Wigner or distance check) only up to this mass (GeV); heavier, they go to Pythia as a junction with three one-quark legs (a Y-shaped string); <= 0 = always one baryon (the original, which makes baryons up to ~25 GeV that decay isotropically into hard hadrons) -->
+       <!-- hybrid only: a junction whose three legs are all shared with other junctions is cut out in stringprep by splitting the gluon next to it on each leg; the three quarks become one baryon with their invariant mass (no Wigner or distance check) only up to this mass (GeV); heavier, they go to Pythia as a junction with three one-quark legs (a Y-shaped string); <= 0 = always one baryon (the original, which makes baryons up to ~25 GeV that decay isotropically into hard hadrons) Default 2.0, original 0; bug item 8 (docs/README_HadronizationFixes.md) -->
        <junction_baryon_mmax>2.0</junction_baryon_mmax>
-       <!-- hybrid only: 1 = thermal partons from the brick or the hydro's surface, as before; 0 = the medium is ignored, as without a hydro: no thermal partons, partons propagated as in vacuum (e.g. a vacuum p+p reference in a chain whose events may have a fluid) -->
+       <!-- hybrid only: 1 = thermal partons from the brick or the hydro's surface, as before; 0 = the medium is ignored, as without a hydro: no thermal partons, partons propagated as in vacuum (e.g. a vacuum p+p reference in a chain whose events may have a fluid) Default 1 (as released); a workaround for bug item 7 (small fluids in p+p events) -->
        <thermal_partons>1</thermal_partons>
        <!-- hybrid only: 1 = the negative partons (holes, thermal holes) are strung among themselves before the negative pass, each quark with an antiquark nearby in rapidity (string mass at least neg_string_mmin GeV), gluons in the nearest string, and the pass runs without recombination, so no fake partons at rest are needed; 0 = the original negative pass (recombination among the holes, string repair with fake partons at rest, which hands energy between strings and makes hard negative hadrons). Default 1, original 0; bug items 1 to 3. The local pass hadronizes every thermal hole; for the original pass see negative_pass_reco_holes (bug item 2) -->
        <negative_pass_local>1</negative_pass_local>
        <!-- hybrid only, with negative_pass_local 0 (the original pass): 1 = the holes of thermal partons used in the positive pass's recombination are hadronized in the negative pass like every other hole (bug item 2 fixed); 0 = they are dropped, as released (their status 1 from the recombination is kept, and the pass hadronizes only status 0), so their energy is never subtracted. Default 1, released value 0; bug item 2. The local negative pass (negative_pass_local 1) always hadronizes them, whatever this value. Measured with every other switch at its original value (central Au+Au, pTHat 7-40 GeV, seed 967001): net charged hadrons at |eta| < 1 from 21.3 (0) to -9.1 (1) per event, the negative hadrons' energy factor from 1.04 to 0.87; the extra holes end on fake partons at rest in the original pass (bug items 1 and 3) -->
        <negative_pass_reco_holes>1</negative_pass_reco_holes>
+       <!-- hybrid only, with negative_pass_local 1: the local negative pass pairs a quark with the antiquark nearest in rapidity among those giving a string of at least this invariant mass (GeV), the nearest one if none does. Default 1.0; not used by the original pass; bug items 1 to 3 -->
        <neg_string_mmin>1.0</neg_string_mmin>
-       <!-- hybrid only, thermal partons on a 3+1D (Milne) hydro surface; both 0 = the original sampling. thermal_lab_flow: 1 = the surface four-velocity (u^tau, u^x, u^y, tau u^eta, as MUSIC gives it) is converted to the lab frame with the cell's eta_s and a cell's parton number comes from its rest-frame volume u.dsigma; 0 = the Milne components used as lab velocity (v_z about 0 at every eta_s for Bjorken flow, so forward cells emit mid-rapidity partons) and the number times an extra gamma. thermal_surface_tau: 1 = the surface element times tau (MUSIC's d3sigma_mu carry no tau; iSS multiplies it in); 0 = without it -->
+       <!-- hybrid only, thermal partons on a 3+1D (Milne) hydro surface; both 0 = the original sampling. thermal_lab_flow: 1 = the surface four-velocity (u^tau, u^x, u^y, tau u^eta, as MUSIC gives it) is converted to the lab frame with the cell's eta_s and a cell's parton number comes from its rest-frame volume u.dsigma; 0 = the Milne components used as lab velocity (v_z about 0 at every eta_s for Bjorken flow, so forward cells emit mid-rapidity partons) and the number times an extra gamma. thermal_surface_tau: 1 = the surface element times tau (MUSIC's d3sigma_mu carry no tau; iSS multiplies it in); 0 = without it Both default 1, original 0; the main report of the Hybrid bug report (docs/README_HadronizationFixes.md) -->
        <thermal_lab_flow>1</thermal_lab_flow>
        <thermal_surface_tau>1</thermal_surface_tau>
        <!-- You can add any number of additional lines to initialize pythia hadronization here -->
@@ -965,6 +967,7 @@
        <LinesToRead>
           Init:showProcesses = off 
        </LinesToRead> 
+       <!-- hybrid only: 1 = the hadrons formed by recombination are handed to Pythia with the string hadrons (they decay there); 0 = they are written as formed -->
        <reco_hadrons_in_pythia>1</reco_hadrons_in_pythia>
        <!-- Switch to include more pythia particles from an additional xml file with particle information -->
        <additional_pythia_particles>0</additional_pythia_particles>
