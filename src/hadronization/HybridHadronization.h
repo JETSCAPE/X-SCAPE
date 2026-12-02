@@ -81,6 +81,10 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // recombination, so no string needs repair partners (fake partons at rest); 0: the original negative pass
   // (recombination among the negative partons, string repair with fake partons at rest)
   bool negative_pass_local_ = true;
+  // <negative_pass_reco_holes> (bug item 2), only with <negative_pass_local>0: 1 = the holes of thermal partons
+  // used in the positive pass's recombination are hadronized in the negative pass (default); 0 = they keep status 1
+  // and are dropped, as released. The local negative pass always hadronizes them.
+  bool negative_pass_reco_holes_ = true;
   // Thermal partons on a 3+1D (Milne) hydro surface, both 1 by default, both 0 = the original sampling:
   // <thermal_lab_flow>1: the surface four-velocity (u^tau, u^x, u^y, tau u^eta, as MUSIC gives it) is converted to
   // the lab frame with the cell's eta_s, and a cell's parton number comes from its rest-frame volume u.dsigma;
@@ -123,7 +127,10 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          // and of them those that then met fluid above Tc and were propagated to the surface (bug item 16)
          before_start_pos = 0, before_start_neg = 0, before_start_moved_pos = 0, before_start_moved_neg = 0,
          // of them, those that met fluid above Tc only after the first step at tau >= tau0 (followed on)
-         before_start_late = 0;
+         before_start_late = 0,
+         // holes of thermal partons used in the positive pass's recombination (status 1 from it): given back to
+         // the negative pass, or dropped (<negative_pass_local>0 with <negative_pass_reco_holes>0, as released)
+         reco_holes_given = 0, reco_holes_dropped = 0;
     double liquefier_skipped_e = 0.;
     // the negative hadrons' energy factor, over all negative passes (every
     // sample): passes with a factor, without (factor < 0: left as they are),

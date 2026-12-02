@@ -295,6 +295,16 @@ void HybridHadronization::InitTask() {
     thermal_lab_flow_ =
         tlf == nullptr ||
         GetXMLElementInt({"JetHadronization", "thermal_lab_flow"}, false) == 1;
+    tinyxml2::XMLElement* nrh =
+        GetXMLElement({"JetHadronization", "negative_pass_reco_holes"}, false);
+    negative_pass_reco_holes_ =
+        nrh == nullptr ||
+        GetXMLElementInt({"JetHadronization", "negative_pass_reco_holes"}, false) == 1;
+    if (!negative_pass_local_)
+      JSINFO << "HybridHadronization: original negative pass: the holes of thermal partons used in "
+             << "recombination are "
+             << (negative_pass_reco_holes_ ? "hadronized (bug item 2 fixed)"
+                                           : "dropped, as released (<negative_pass_reco_holes>0)");
     tinyxml2::XMLElement* sfh =
         GetXMLElement({"JetHadronization", "surface_from_hydro"}, false);
     surface_from_hydro_ =
@@ -1209,9 +1219,17 @@ void HybridHadronization::DoHadronization(
           HH_shower.add(HH_thermal[i]);
           // bug item 2: a thermal parton used in the positive pass's recombination keeps status 1 from it, and the
           // negative pass only hadronizes partons of status 0, so its hole was dropped and its energy never
-          // subtracted. The hole starts the negative pass like every other one. (The local negative pass resets
-          // the status anyway, in tag_negative_strings.)
-          HH_shower[HH_shower.num() - 1].status(0);
+          // subtracted. With <negative_pass_reco_holes>1 (default) the hole starts the negative pass like every
+          // other one; 0 keeps the released behaviour in the original pass. The local negative pass resets every
+          // status anyway (tag_negative_strings), so it always hadronizes these holes.
+          if (HH_thermal[i].status() != 0) {
+            if (negative_pass_local_ || negative_pass_reco_holes_) {
+              HH_shower[HH_shower.num() - 1].status(0);
+              ++totals_.reco_holes_given;
+            } else {
+              ++totals_.reco_holes_dropped;
+            }
+          }
         }
       }
 
@@ -1731,6 +1749,8 @@ void HybridHadronization::EndSamples() {
     totals_.empty_positive = t.empty_positive;
     totals_.neg_scale_nonfinite = t.neg_scale_nonfinite;
     totals_.singlets_only_pos = t.singlets_only_pos;
+    totals_.reco_holes_given = t.reco_holes_given;
+    totals_.reco_holes_dropped = t.reco_holes_dropped;
     totals_.singlets_only_neg = t.singlets_only_neg;
     in_extra_samples_ = false;
   }
@@ -1785,6 +1805,13 @@ void HybridHadronization::FinishTask() {
            << ", propagated after following the line " << t.before_start_late
            << ", never in fluid above Tc (left as in vacuum) " << nb - nm;
   }
+  if (t.reco_holes_given || t.reco_holes_dropped)
+    JSINFO << "HybridHadronization:   holes of thermal partons used in recombination (all samples): "
+           << t.reco_holes_given << " hadronized in the negative pass, " << t.reco_holes_dropped
+           << " dropped (" << (negative_pass_local_ ? "local negative pass"
+                               : negative_pass_reco_holes_ ? "original pass, <negative_pass_reco_holes>1"
+                                                           : "original pass, <negative_pass_reco_holes>0, as released")
+           << ")";
   JSINFO << "HybridHadronization:   junctions with all three legs shared (all samples): " << t.junction_baryons
          << " made one baryon, " << t.junction_strings << " a Y-shaped string (<junction_baryon_mmax> "
          << junction_baryon_mmax_ << " GeV)";
