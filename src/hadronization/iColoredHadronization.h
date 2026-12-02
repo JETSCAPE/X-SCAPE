@@ -49,6 +49,13 @@ class iColoredHadronization
   /// The run's colour summary in the log (what the audits added up to).
   void FinishTask();
 
+  /// <JetHadronization><n_frag> > 1: the extra samples (k > 0) are reseeded
+  /// from sample 0's seed and k (with reseed_per_event; sample 0 and the
+  /// generator's draws stay as without samples), and the event's records
+  /// (seed, stored input, colour audit, run totals) stay sample 0's.
+  void BeginSample(int k) override;
+  void EndSamples() override;
+
   /// One entry of the parton list handed to Pythia (status 23): the final
   /// partons, the beam remnants and the colour-balancing parton, as appended.
   struct InputParton {
@@ -68,7 +75,8 @@ class iColoredHadronization
   /// The seed the last hadronization used; 0 if it was not reseeded.
   unsigned int GetLastRandomSeed() const { return last_seed_; }
 
-  /// With <store_input> 1: the last DoHadronization's Pythia input (else empty).
+  /// With <store_input> 1: the last DoHadronization's Pythia input (else
+  /// empty).
   const std::vector<InputParton> &GetLastInput() const { return last_input_; }
 
   /**
@@ -100,16 +108,16 @@ class iColoredHadronization
   /// What the last hadronization found in the colour tags of its input and
   /// how it closed the open lines (PLAN_lbt_colour_tags.md, C3).
   struct ColourAudit {
-    int partons = 0;          ///< final shower partons handed to Pythia
-    int remnants = 0;         ///< beam remnants handed to Pythia
-    int holes = 0;            ///< pstat -1, not handed to Pythia
-    double hole_energy = 0.;  ///< their energy [GeV], dropped
-    int skipped = 0;          ///< other pstat < 0 (the liquefier's), skipped
-    int unpaired_col = 0;     ///< open colour tags, before the closure
-    int unpaired_acol = 0;    ///< open anticolour tags, before the closure
-    int duplicate_tags = 0;   ///< extra uses of a tag as colour or anticolour
-    int relabelled_tags = 0;  ///< duplicates relabelled (<colour_duplicates>)
-    int reconnected = 0;      ///< open ends joined (B2), pairs
+    int partons = 0;            ///< final shower partons handed to Pythia
+    int remnants = 0;           ///< beam remnants handed to Pythia
+    int holes = 0;              ///< pstat -1, not handed to Pythia
+    double hole_energy = 0.;    ///< their energy [GeV], dropped
+    int skipped = 0;            ///< other pstat < 0 (the liquefier's), skipped
+    int unpaired_col = 0;       ///< open colour tags, before the closure
+    int unpaired_acol = 0;      ///< open anticolour tags, before the closure
+    int duplicate_tags = 0;     ///< extra uses of a tag as colour or anticolour
+    int relabelled_tags = 0;    ///< duplicates relabelled (<colour_duplicates>)
+    int reconnected = 0;        ///< open ends joined (B2), pairs
     int reconnected_cross = 0;  ///< joined across showers as a fallback
     int partners = 0;           ///< medium partners inserted for holes (B1)
     double partner_energy = 0.;  ///< their energy [GeV]
@@ -155,6 +163,12 @@ class iColoredHadronization
   bool relabel_duplicates_ = false;
   ColourAudit audit_;
   ColourTotals totals_;
+  // sample 0's records while the extra samples run (n_frag > 1)
+  bool in_extra_samples_ = false;
+  unsigned int sample0_seed_ = 0;
+  std::vector<InputParton> sample0_input_;
+  ColourAudit sample0_audit_;
+  ColourTotals sample0_totals_;
   // <JetHadronization><colour_closure>: reconnect (default), reconnect_global,
   // thermal, fake, none (PLAN_lbt_colour_tags.md, B)
   enum class Closure { Reconnect, ReconnectGlobal, Thermal, Fake, None };

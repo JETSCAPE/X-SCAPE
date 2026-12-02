@@ -526,7 +526,7 @@ void ThermalPartonSampler::sample_brick() {
   RNG::ukey_type uk_shuffle = {{}};
   uk_shuffle[0] = seeds[4];
   r123::MicroURNG<RNG> rng_shuffle(c_shuffle, uk_shuffle);
-  if (ShuffleList) {
+  if (ShuffleList && !Plist.empty()) {  // no thermal parton (no fluid): skip
     std::shuffle(&Plist[0], &Plist.back(), rng_shuffle);
   }
 
@@ -579,6 +579,12 @@ void ThermalPartonSampler::sample_3p1d(bool Cartesian_hydro) {
     Vel[3] = surface[iS][11];
 
     if (Cartesian_hydro == false) {
+      if (SurfaceTau) {  // d^3sigma_mu = tau FULLSU_mu (MUSIC's convention)
+        tau_sur *= tau_pos;
+        LFSigma[1] *= tau_pos;
+        LFSigma[2] *= tau_pos;
+        eta_sur *= tau_pos;
+      }
       // getting t,z from tau, eta
       CPos[0] = tau_pos * std::cosh(eta_pos);
       CPos[3] = tau_pos * std::sinh(eta_pos);
@@ -610,8 +616,12 @@ void ThermalPartonSampler::sample_3p1d(bool Cartesian_hydro) {
     // INTEGRAL <n> = int f(p)d3p
     // get the precomputed part of the Fermi-Dirac integrals for light and
     // strange quarks from cache
-    double dSigma_dot_u = CMSigma[0] * Vel[0] - CMSigma[1] * Vel[1] -
-                          CMSigma[2] * Vel[2] - CMSigma[3] * Vel[3];
+    // RestFrameVolume: u^mu dsigma_mu is the rest-frame time component; the
+    // original multiplies the boosted element with (gamma, v) once more
+    double dSigma_dot_u =
+        RestFrameVolume ? CMSigma[0]
+                        : CMSigma[0] * Vel[0] - CMSigma[1] * Vel[1] -
+                              CMSigma[2] * Vel[2] - CMSigma[3] * Vel[3];
     // get the precomputed part of the Fermi-Dirac integrals for light and
     // strange quarks from cache closest to the temperature of the cell
     double TCacheLight =
@@ -661,7 +671,7 @@ void ThermalPartonSampler::sample_3p1d(bool Cartesian_hydro) {
   RNG::ukey_type uk_shuffle = {{}};
   uk_shuffle[0] = seeds[4];
   r123::MicroURNG<RNG> rng_shuffle(c_shuffle, uk_shuffle);
-  if (ShuffleList) {
+  if (ShuffleList && !Plist.empty()) {  // no thermal parton (no fluid): skip
     std::shuffle(&Plist[0], &Plist.back(), rng_shuffle);
   }
 
@@ -815,7 +825,7 @@ void ThermalPartonSampler::sample_2p1d(double eta_max) {
   RNG::ukey_type uk_shuffle = {{}};
   uk_shuffle[0] = seeds[4];
   r123::MicroURNG<RNG> rng_shuffle(c_shuffle, uk_shuffle);
-  if (ShuffleList) {
+  if (ShuffleList && !Plist.empty()) {  // no thermal parton (no fluid): skip
     std::shuffle(&Plist[0], &Plist.back(), rng_shuffle);
   }
 

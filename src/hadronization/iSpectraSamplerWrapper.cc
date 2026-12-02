@@ -66,12 +66,12 @@ void iSpectraSamplerWrapper::InitTask() {
       (GetXMLElementInt({"SoftParticlization", "iSS", "include_deltaf_bulk"}));
   int deltaf_type =
       (GetXMLElementInt({"SoftParticlization", "iSS", "deltaf_type"}));
-  int correlated_sampling = GetXMLElementInt(
-      {"SoftParticlization", "iSS", "correlated_sampling"});
+  int correlated_sampling =
+      GetXMLElementInt({"SoftParticlization", "iSS", "correlated_sampling"});
   double correlated_block_dtau = GetXMLElementDouble(
       {"SoftParticlization", "iSS", "correlated_block_dtau"});
-  double correlated_block_dx = GetXMLElementDouble(
-      {"SoftParticlization", "iSS", "correlated_block_dx"});
+  double correlated_block_dx =
+      GetXMLElementDouble({"SoftParticlization", "iSS", "correlated_block_dx"});
   double correlated_block_deta = GetXMLElementDouble(
       {"SoftParticlization", "iSS", "correlated_block_deta"});
   // optional, default 0: 1 = iSS decays the SMASH hadron list (EOS 91) too,
@@ -80,8 +80,8 @@ void iSpectraSamplerWrapper::InitTask() {
       {"SoftParticlization", "iSS", "decay_smash_list"}, false);
   // optional, default 0: N > 0 also hands over the undecayed hadrons of the
   // first N samples (compact output: GetCompactPrimaries)
-  int keep_primaries = GetXMLElementInt(
-      {"SoftParticlization", "iSS", "keep_primaries"}, false);
+  int keep_primaries =
+      GetXMLElementInt({"SoftParticlization", "iSS", "keep_primaries"}, false);
 
   if (!boost_invariance) {
     hydro_mode = 2;
@@ -270,13 +270,28 @@ void iSpectraSamplerWrapper::ExecuteTask() {
   LinkMusicInput();
 
   int nCells = getSurfCellVector(true);
+  bool read_surface_file = (nCells == 0);
   if (nCells == 0 && GetGetHydroHyperSurfaceConnected()) {
-    // The hydro ran and has no freeze-out surface: an event without a medium
-    // (e.g. 3dMCGlauber made no string). No hadrons, instead of iSS's file
-    // fallback, which stops the run when there is no surface file.
-    JSWARN << "iSS: the hydro handed over no freeze-out surface; no hadrons "
-              "this event";
-  } else if (nCells == 0) {
+    // No surface in memory and none from the stored evolution. The hydro may
+    // still have written one to file (MUSIC with surface_in_memory 0): read
+    // it then. With that file missing or empty the event has no medium (e.g.
+    // 3dMCGlauber made no string): no hadrons, because iSS's file reader
+    // stops the run on an empty surface.
+    const std::string surface_file =
+        GetXMLElementText({"SoftParticlization", "iSS", "iSS_working_path"}) +
+        "/surface.dat";
+    std::ifstream surface_in(surface_file.c_str());
+    const bool surface_file_empty =
+        !surface_in.good() ||
+        surface_in.peek() == std::ifstream::traits_type::eof();
+    surface_in.close();
+    if (surface_file_empty) {
+      JSWARN << "iSS: the hydro handed over no freeze-out surface and "
+             << surface_file << " is missing or empty; no hadrons this event";
+      read_surface_file = false;
+    }
+  }
+  if (read_surface_file) {
     int status = iSpectraSampler_ptr_->read_in_FO_surface();
     if (status != 0) {
       JSWARN << "hyper-surface not read in";

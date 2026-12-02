@@ -9,6 +9,14 @@
 <!-- See COPYING for details. -->
 
 <!--
+  EXPERIMENTAL OPTION: iColoredHadronization with Matter + LBT.  It needs LBT's colour tags
+  (<Eloss><Lbt><colour_tags>1, set below) and iColoredHadronization's colour closure
+  (<JetHadronization><colour_closure>), our extension (docs/README_ColourFlow.md), which is not
+  vetted.  The default O+O chain with iColored is Matter alone (no <Lbt>, Matter's recoil_on 0; the
+  default of js-contrib's O+O production since 2026-12-02): to get it from this file, delete the
+  <Lbt> block in <Eloss> and set Matter's recoil_on to 0 (then there are no holes, and the colour
+  closure has nothing to close).
+
   O+O 200 GeV with initial-state radiation and Matter + LBT jet energy loss in one MUSIC
   medium per event, the jets hadronized with iColoredHadronization (Pythia strings through
   the ISR colour flow and the beam remnants).  For runJetscape:
@@ -31,7 +39,7 @@
   order of the blocks matters: <IS> before <Hard>.  No hydro reuse: with ISR the medium is
   made from what each event's hard scattering left.
 
-  Colour (README_ColourFlow.md): LBT and Matter's recoils carry the large-Nc colour flow of
+  Colour (docs/README_ColourFlow.md): LBT and Matter's recoils carry the large-Nc colour flow of
   every scattering; each scattering off the medium leaves one colour line that ends in the
   medium (the hole took the thermal parton's colour with it), and iColoredHadronization
   closes those lines as <JetHadronization><colour_closure> says (default reconnect).  The
@@ -283,13 +291,15 @@
       <hydro_Tc> 0.16 </hydro_Tc>
       <alphas> 0.25 </alphas>
       <run_alphas> 1 </run_alphas>
+      <!-- LBT's partons with colour tags: iColored's colour closure needs them (the default is 0) -->
+      <colour_tags> 1 </colour_tags>
     </Lbt>
   </Eloss>
 
   <!-- Jet hadronization: the final partons and the beam remnants through the ISR colour
        flow (the remnants come from 3dMCGlauber in the event).  <colour_closure>: how the
        colour lines that end in the medium are closed (reconnect, reconnect_global,
-       thermal, fake, none; README_ColourFlow.md). -->
+       thermal, fake, none; docs/README_ColourFlow.md). -->
   <JetHadronization>
     <name>iColored</name>
     <eCMforHadronization>200</eCMforHadronization>

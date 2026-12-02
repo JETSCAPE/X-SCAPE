@@ -245,6 +245,12 @@ class JetScape : public JetScapeModuleBase,
 
   /** @brief Number of hydro event reuses. */
   unsigned int n_reuse_hydro_;
+  // <allowReuseWithISR> 1: setReuseHydro also with initial-state radiation
+  // (opt-in, default 0). Every event still runs the initial state, the ISR,
+  // the hard scattering and the strings/remnants; only the hydro is reused,
+  // i.e. the medium is not the one made for this hard event (the hard-soft
+  // subtraction changes the bulk by ~0.1 % in Au+Au, not so in O+O).
+  bool allow_reuse_with_isr_ = false;
 
   /** @brief Pointer to causal liquefaction module (optional). */
   std::shared_ptr<CausalLiquefier> liquefier;

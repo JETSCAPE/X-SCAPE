@@ -24,9 +24,11 @@ validation in js-contrib `docs/Plans/PLAN_lbt_colour_tags.md`.
   computes: the recoil its outgoing tags, the continuing jet parton its outgoing tags, the
   hole (pstat −1) the tags of the incoming thermal parton. Before, recoil and hole were set
   colourless.
-* **LBT** keeps the tags of the partons it receives (before, every parton lost them at its
-  first LBT step), gives every elastic scattering the flow of its channel (Matter's rules;
-  channels 2, 6 and 8 added) and every radiated gluon Matter's splitting rule.
+* **LBT**, with `<Eloss><Lbt><colour_tags>1` (an experimental opt-in; the default 0 gives
+  LBT's partons no tags, as in JETSCAPE), keeps the tags of the partons it receives (with 0,
+  every parton loses them at its first LBT step), gives every elastic scattering the flow of
+  its channel (Matter's rules; channels 2, 6 and 8 added) and every radiated gluon Matter's
+  splitting rule.
 * **iColoredHadronization**
   * hands holes (pstat −1) and the liquefier's partons (−11, −13, −17) to Pythia no more;
     the holes' energy is recorded. The beam remnants always go to Pythia;
@@ -73,8 +75,15 @@ gets a soft end parton; both are counted.
 </JetHadronization>
 ```
 
-Defaults are in `config/jetscape_main.xml`. Matter (`recoil_on`) and LBT need no switch for
-their tags.
+Defaults are in `config/jetscape_main.xml`. Matter (`recoil_on`) needs no switch for its
+tags. LBT's tags are an experimental opt-in: iColored with LBT needs
+
+```xml
+<Eloss><Lbt> ... <colour_tags>1</colour_tags> </Lbt></Eloss>
+```
+
+together with `<colour_closure>`. The default `<colour_tags>0` gives LBT's partons no tags, as in
+JETSCAPE and as HybridHadronization assumes.
 
 ### Matter alone: only the tag fix
 
@@ -101,9 +110,11 @@ partons. In js-contrib's O+O job this is `--matter-only --colour-closure none`.
 
 ## Running it with runJetscape
 
-`config/jetscape_user_OO_ISR_MatterLBT_iColored.xml`: O+O 200 GeV, ISR (PythiaIsrGun +
-iMATTER), MUSIC, Matter (`recoil_on` 1) + LBT, iColoredHadronization, final partons and
-hadrons written as ASCII. From the X-SCAPE source directory, in a working directory of its
+`config/jetscape_user_OO_ISR_MatterLBT_iColored.xml`, the **experimental** option (LBT's colour tags and
+the colour closure are not vetted; the default O+O chain with iColored is Matter alone: delete its `<Lbt>`
+block and set Matter's `recoil_on` to 0): O+O 200 GeV, ISR (PythiaIsrGun + iMATTER), MUSIC, Matter
+(`recoil_on` 1) + LBT with `<colour_tags>1`, iColoredHadronization, final partons and hadrons written as
+ASCII. From the X-SCAPE source directory, in a working directory of its
 own (see `README_Launcher.md`):
 
 ```bash
@@ -142,7 +153,7 @@ js-contrib `contribs/PyJetscape/README.md`, "Jet hadronization with colour
 (iColoredHadronization)": the per-event audit, choosing the closure, hadronizing stored
 partons with iColored. js-contrib's O+O production (`contribs/PyJetscape/example/
 prod_OO_isr/`, `config/OO_MCGlauber_MUSIC_isr.xml`) runs Matter + LBT with iColored by
-default (`--matter-only`: Matter alone, as before).
+default and sets LBT's `<colour_tags>1` itself (`--matter-only`: Matter alone, as before).
 
 ## Related work
 

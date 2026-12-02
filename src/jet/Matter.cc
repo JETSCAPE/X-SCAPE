@@ -1203,9 +1203,10 @@ void Matter::DoEnergyLoss(double deltaT, double time, double Q2,
         // std::uniform_int_distribution<short> uni(101,103);
         // color = pIn[i].color();
 
+        // also needed for photon radiation, where the daughters inherit it
+        max_color = pIn[i].max_color();
         if (iSplit != 3)  // not photon radiation, generate new colors
         {
-          max_color = pIn[i].max_color();
           // if (pIn[i].anti_color()>maxcolor) color = pIn[i].anti_color();
           JSDEBUG << " old max color = " << max_color;
           max_color = NewColorTag();
@@ -4406,9 +4407,8 @@ double Matter::fncAvrQhat(double zeta, double tau) {
     tabQhat = qhatTab2D[0][last] * (last + 1) / (indexTau + 1);
   }
 
-  double avrQhat =
-      tabQhat *
-      VirtualityQhatFunction(QhatParametrizationType, initEner, tscale);
+  double avrQhat = tabQhat * VirtualityQhatFunction(QhatParametrizationType,
+                                                    initEner, tscale);
   return (avrQhat);
 }
 
@@ -5412,7 +5412,8 @@ float Matter::ran0(long *idum)
   long &idum2 = ran2_->idum2;
   long &iy = ran2_->iy;
   long *iv = ran2_->iv;
-  static_assert(NTAB == sizeof(Ran2State::iv) / sizeof(long), "ran0 table size");
+  static_assert(NTAB == sizeof(Ran2State::iv) / sizeof(long),
+                "ran0 table size");
   float temp;
 
   if (*idum <= 0) {

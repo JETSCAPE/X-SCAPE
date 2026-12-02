@@ -228,8 +228,9 @@ void JetScapeSignalManager::ConnectGetHydroHyperSurfaceSignal(
   if (!h->GetGetHydroHyperSurfaceConnected()) {
     auto hp = GetHydroPointer().lock();
     if (hp) {
+      // also runs on MUSIC's slim copy (Hybrid reads no pressure or pi^{mu nu})
       h->GetHydroHyperSurface.connect(
-          hp.get(), &FluidDynamics::FindAConstantTemperatureSurface);
+          hp.get(), &FluidDynamics::FindSurfaceForHadronization);
       h->SetGetHydroHyperSurfaceConnected(true);
     }
   }

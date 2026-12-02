@@ -37,8 +37,110 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
                        vector<shared_ptr<Hadron>>& hOut,
                        vector<shared_ptr<Parton>>& pOut);
   void WriteTask(weak_ptr<JetScapeWriter> w);
+  void FinishTask();
+  // <JetHadronization><n_frag> > 1 (the Hadronization task's samples)
+  void BeginSample(int k) override;
+  void EndSamples() override;
 
  private:
+  int sample_ = 0;          // the sample being hadronized (0: the event's)
+  int n_frag_xml_ = 1;      // <JetHadronization><n_frag>
+  bool resample_per_sample_ = true;  // <resample_per_sample>
+  bool reco_prefilter_ = true;       // <reco_prefilter>
+  bool in_extra_samples_ = false;
+  std::vector<std::vector<double>> surface_cache_;  // the last hydro surface
+  // <beam_remnants>1: add the hard scatterings' beam remnants (with
+  // 3dMCGlauber's remnant momentum shared among them) as iColored does
+  bool beam_remnants_ = false;
+  // <strip_recoil_colour>1: recoil partons (pstat 1) enter without colour tags
+  bool strip_recoil_colour_ = false;
+  // <scale_negative_hadrons>0: leave the negative hadrons as Pythia made them
+  // (1, default: one common energy factor per event, see
+  // scale_kinematics_negative_hadrons)
+  bool scale_negative_hadrons_ = true;
+  // <debug_string_pt> > 0: print every Pythia hadron above this pT at
+  // |eta| < 1 with the input partons of its string, both passes (diagnostic;
+  // 0, default: off)
+  double debug_string_pt_ = 0.;
+  bool in_negative_pass_ = false;
+  // <debug_bookkeeping>1: log every input parton of the negative pass (hole, thermal hole with its use in the
+  // positive pass, recombination extra; HybridNegInput) and every baryon stringprep() forms from a junction
+  // (HybridJunctionBaryon); prints only (diagnostic; 0, default: off)
+  bool debug_bookkeeping_ = false;
+  // <junction_baryon_mmax> (GeV): a junction whose three legs are all shared with other junctions is cut out of
+  // the network in stringprep() by splitting the gluon next to it on each leg; the three quarks next to it
+  // become one baryon with their invariant mass (no Wigner or distance check), as before, only up to this mass;
+  // heavier, they go to Pythia as a junction with three one-quark legs (a Y-shaped string). <= 0: always a
+  // baryon (the original)
+  double junction_baryon_mmax_ = 2.0;
+  // <thermal_partons>0: ignore the medium (no thermal partons, vacuum
+  // propagation), e.g. a vacuum p+p reference; 1 (default): as before
+  bool thermal_partons_ = true;
+  // <negative_pass_local>1 (default): before the negative pass its partons (holes, thermal holes, recombination
+  // extras) are strung among themselves, local in rapidity (tag_negative_strings), and the pass runs without
+  // recombination, so no string needs repair partners (fake partons at rest); 0: the original negative pass
+  // (recombination among the negative partons, string repair with fake partons at rest)
+  bool negative_pass_local_ = true;
+  // <negative_pass_reco_holes> (bug item 2), only with <negative_pass_local>0: 1 = the holes of thermal partons
+  // used in the positive pass's recombination are hadronized in the negative pass (default); 0 = they keep status 1
+  // and are dropped, as released. The local negative pass always hadronizes them.
+  bool negative_pass_reco_holes_ = true;
+  // Thermal partons on a 3+1D (Milne) hydro surface, both 1 by default, both 0 = the original sampling:
+  // <thermal_lab_flow>1: the surface four-velocity (u^tau, u^x, u^y, tau u^eta, as MUSIC gives it) is converted to
+  // the lab frame with the cell's eta_s, and a cell's parton number comes from its rest-frame volume u.dsigma;
+  // 0: the Milne components used as lab velocity (v_z about 0 at every eta_s for Bjorken flow, so forward cells
+  // emit mid-rapidity partons) and the number from gamma (dsigma'_0 - v.dsigma'), a factor gamma too large.
+  // <thermal_surface_tau>1: the surface element times tau (MUSIC's d3sigma_mu carry no tau, iSS multiplies it in);
+  // 0: without it (mid-rapidity cells, at large tau, get too few partons).
+  bool thermal_lab_flow_ = true;
+  // <surface_from_hydro>1: thermal partons from the hydro's own freeze-out surface if it hands one over, with the
+  // hydro's freeze-out temperature as Tc (sampling and propagation); 0: SurfaceFinder on the stored evolution at
+  // <hydro_Tc> (the original design)
+  bool surface_from_hydro_ = true;
+  bool thermal_surface_tau_ = true;
+  // <neg_string_mmin>: a negative quark takes the antiquark nearest in rapidity among those giving a string of at
+  // least this invariant mass [GeV] (the nearest one if none does)
+  double neg_string_mmin_ = 1.0;
+  // the hydro's start time (FluidDynamics::GetHydroStartTime, per event); 0: unknown, no lookup is skipped
+  double hydro_tau0_ = 0.;
+  // the end of the stored evolution (EvolutionHistory::TauMax, per event); 0: unknown
+  double hydro_tau_max_ = 0.;
+  // the run's totals, printed by FinishTask
+  struct HybridTotals {
+    long events = 0, failed = 0, failed_neg = 0, retries = 0, fakes = 0,
+         samplings = 0, thermal_sampled = 0, surfaces_hydro = 0, fakes_pos = 0,
+         fakes_pos_pz = 0,
+         surfaces_finder = 0, remnants = 0, recoils_stripped = 0,
+         extra_samples = 0, extra_failed = 0,
+         hadrons = 0, hadrons_shth = 0, hadrons_neg = 0,
+         neg_strings = 0, neg_untagged = 0, neg_partons = 0,
+         junction_baryons = 0, junction_strings = 0,
+         // the liquefier's partons skipped (pstat -11, -13, -17), positive
+         // passes without partons (thermal flags reset), negative passes whose
+         // energy factor is not finite (hadrons left as they are)
+         liquefier_skipped = 0, empty_positive = 0, neg_scale_nonfinite = 0,
+         // passes whose partons are all colour singlets (e.g. one photon after
+         // deposition): no strings, no recombination, the singlets go out as
+         // they are (positive, negative pass)
+         singlets_only_pos = 0, singlets_only_neg = 0,
+         // partons handed over before the hydro's start (tau < tau0 on their line; positive, negative pass),
+         // and of them those that then met fluid above Tc and were propagated to the surface (bug item 16)
+         before_start_pos = 0, before_start_neg = 0, before_start_moved_pos = 0, before_start_moved_neg = 0,
+         // of them, those that met fluid above Tc only after the first step at tau >= tau0 (followed on)
+         before_start_late = 0,
+         // holes of thermal partons used in the positive pass's recombination (status 1 from it): given back to
+         // the negative pass, or dropped (<negative_pass_local>0 with <negative_pass_reco_holes>0, as released)
+         reco_holes_given = 0, reco_holes_dropped = 0;
+    double liquefier_skipped_e = 0.;
+    // the negative hadrons' energy factor, over all negative passes (every
+    // sample): passes with a factor, without (factor < 0: left as they are),
+    // with a factor above 1.2; sum, minimum and maximum of the factor
+    long neg_scale_n = 0, neg_scale_skipped = 0, neg_scale_above = 0;
+    double neg_scale_sum = 0., neg_scale_min = 1e30, neg_scale_max = 0.;
+  } totals_, sample0_totals_;
+  // the event's beam remnants (empty without 3dMCGlauber)
+  vector<shared_ptr<Parton>> BeamRemnants();
+
   // Allows the registration of the module so that it is available to be used by
   // the Jetscape framework.
   static RegisterJetScapeModule<HybridHadronization> reg;
@@ -289,8 +391,10 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
       return HHboost(B, x_in());
     }
 
-    double pDif2(HHparton comp) { return dif2(p_in(), comp.p_in()); }
-    double posDif2(HHparton comp) { return dif2(x_in(), comp.x_in()); }
+    // by reference: a copy of the parton per distance was most of the time of
+    // findthermalsibling (every thermal sampling)
+    double pDif2(HHparton& comp) { return dif2(p_in(), comp.p_in()); }
+    double posDif2(HHparton& comp) { return dif2(x_in(), comp.x_in()); }
   };
 
   // hadron class
@@ -520,6 +624,9 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   parton_collection HH_showerptns, HH_remnants, HH_pyremn;
   hadron_collection HH_hadrons, HH_pythia_hadrons, Initial_hadrons;
 
+  // the time a parton moves on its straight line to the hadronization surface in a hydro (bug item 16)
+  double TimeToSurface(HHparton& p, const double vel[3], long& n_before, long& n_moved);
+
   // function to form strings out of original shower
   void stringform();
 
@@ -536,6 +643,7 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
 
   // finding a sibling thermal parton for the "ithm'th" thermal parton
   int findthermalsibling(int ithm, parton_collection& therm);
+  int tag_negative_strings(parton_collection& sh);   // <negative_pass_local>
   int findcloserepl(HHparton ptn, int iptn, bool lbt, bool thm,
                     parton_collection& sh_lbt, parton_collection& therm);
   void findcloserepl_glu(HHparton ptn, int iptn, bool lbt, bool thm,
@@ -557,6 +665,10 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
                                         int pythia_attempt, bool find_positions,
                                         bool is_recohadron,
                                         bool recohadron_shsh);
+  // <debug_string_pt>: one line per hadron above that pT at |eta| < 1 with
+  // the input partons of its string (diagnostic)
+  void DebugStringHadron(Pythia8::Event& event, int h,
+                         const std::vector<int>& mothers);
 
   // function to 'shake' the event a bit to bring the hadrons to their mass
   // shell
@@ -569,9 +681,14 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
 
   // scale the energies/momenta of the negative hadrons to have energy
   // conservation
-  void scale_kinematics_negative_hadrons(hadron_collection& HH_hadrons,
-                                         double shower_energy,
-                                         double positive_hadrons_energy);
+  // recomb()'s pre-filter of thermal partons (see the .cc)
+  static bool reco_may_pass(HHparton& a, HHparton& b, double t_hi, double cut2);
+
+  // returns the factor (< 0: none applies); apply false: computed only
+  double scale_kinematics_negative_hadrons(hadron_collection& HH_hadrons,
+                                           double shower_energy,
+                                           double positive_hadrons_energy,
+                                           bool apply = true);
 
  protected:
   static Pythia8::Pythia pythia;

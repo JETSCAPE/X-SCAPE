@@ -405,8 +405,9 @@ class LBT
   void jetInitialize(int numXY);
   void setJetX(int numXY);
   void read_tables();
-  // The 12 big tables (~0.66 GB) live in one block: private, or mapped read-only from
-  // the cache file $LBT_TABLE_CACHE and then shared by every process on the machine.
+  // The 12 big tables (~0.66 GB) live in one block: private, or mapped
+  // read-only from the cache file $LBT_TABLE_CACHE and then shared by every
+  // process on the machine.
   static double *table_block_;
   static std::size_t TableBlockDoubles();
   void SetTablePointers(double *block);
@@ -418,6 +419,11 @@ class LBT
   // A new colour tag: from the event's HardProcess::NextColorTag (unique in
   // the event), or ++MaxColor without a hard process.
   unsigned int NewColorTag();
+  // <Eloss><Lbt><colour_tags> 0 (default): LBT's partons get no colour tags
+  // (col = acol = 0, as in JETSCAPE and before X-SCAPE 4f644df7); 1
+  // (experimental): the tags of the colour flow, needed by iColored's colour
+  // closure. No random number is involved, the kinematics are the same either way.
+  bool colour_tags_ = false;
   // The colour flow of the elastic scattering of slot i (jet-in flavour kin)
   // into slot i (jet-out), slot j (recoil) and the hole j, after flavor().
   void scatterColors(int CT, int kin, int i, int j);

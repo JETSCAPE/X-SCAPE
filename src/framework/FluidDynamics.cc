@@ -47,6 +47,7 @@ FluidDynamics::FluidDynamics() {
   VERBOSE(8);
   eta = -99.99;
   boost_invariant_ = true;
+  hydro_freeze_out_temperature = -1.;  // unknown until the hydro sets it
   SetId("FluidDynamics");
 }
 
@@ -244,13 +245,34 @@ void FluidDynamics::FindAConstantTemperatureSurface(
  */
 void FluidDynamics::FindSurfaceFromEvolution(
     SurfaceFinderParams params, std::vector<SurfaceCellInfo> &surface_cells) {
+  RunSurfaceFinder(params, surface_cells, false);
+}
+
+void FluidDynamics::FindSurfaceForHadronization(
+    Jetscape::real T_sw, std::vector<SurfaceCellInfo> &surface_cells) {
+  SurfaceFinderParams params;
+  params.T_sw = T_sw;
+  RunSurfaceFinder(params, surface_cells, true);
+}
+
+void FluidDynamics::RunSurfaceFinder(SurfaceFinderParams params,
+                                     std::vector<SurfaceCellInfo> &surface_cells,
+                                     bool allow_slim) {
   surface_cells.clear();
   if (bulk_info.data.empty() && bulk_info.data_vector.empty()) {
     JSWARN << "FindSurfaceFromEvolution: no evolution stored in bulk_info, "
               "no surface built.";
     return;
   }
-  if (bulk_info.IsSlimCopy()) {
+  if (bulk_info.IsSlimCopy() && allow_slim) {
+    static bool logged = false;
+    if (!logged) {
+      JSINFO << "FindSurfaceForHadronization: surface from the slim copy of "
+                "the evolution; its pressure, pi^{mu nu} and Pi are zero "
+                "(not read by the hadronization module).";
+      logged = true;
+    }
+  } else if (bulk_info.IsSlimCopy()) {
     // MUSIC's slim copy (<slim_bulk_info>1) keeps no P (nor pi^{mu nu}, Pi):
     // the surface would get zeros for them and pass them to iSS silently.
     std::string held;
@@ -263,8 +285,7 @@ void FluidDynamics::FindSurfaceFromEvolution(
   }
   std::unique_ptr<SurfaceFinder> surface_finder_ptr(
       new SurfaceFinder(params.T_sw, bulk_info));
-  surface_finder_ptr->set_lattice_spacing(params.dtau, params.dx,
-                                          params.deta);
+  surface_finder_ptr->set_lattice_spacing(params.dtau, params.dx, params.deta);
   surface_finder_ptr->Find_full_hypersurface();
   surface_cells = surface_finder_ptr->get_surface_cells_vector();
   JSINFO << "number of surface cells: " << surface_cells.size();

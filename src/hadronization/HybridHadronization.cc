@@ -26,6 +26,11 @@
 #include "SurfaceCellInfo.h"
 #include "FluidEvolutionHistory.h"
 #include "JetScapeSignalManager.h"
+#include "HardProcess.h"
+#include "InitialState.h"
+#ifdef USE_3DGlauber
+#include "MCGlauberGenStringWrapper.h"
+#endif
 
 #include <sstream>
 #include <iostream>
@@ -223,6 +228,123 @@ void HybridHadronization::InitTask() {
       afterburner_frag_hadrons = true;
     }
     xml_intin = -1;
+
+    tinyxml2::XMLElement* rpf =
+        GetXMLElement({"JetHadronization", "reco_prefilter"}, false);
+    reco_prefilter_ =
+        rpf == nullptr ||
+        GetXMLElementInt({"JetHadronization", "reco_prefilter"}, false) == 1;
+    n_frag_xml_ = GetXMLElementInt({"JetHadronization", "n_frag"}, false);
+    if (n_frag_xml_ < 1)
+      n_frag_xml_ = 1;
+    tinyxml2::XMLElement* rps =
+        GetXMLElement({"JetHadronization", "resample_per_sample"}, false);
+    resample_per_sample_ =
+        rps == nullptr ||
+        GetXMLElementInt({"JetHadronization", "resample_per_sample"}, false) == 1;
+    if (n_frag_xml_ > 1)
+      JSINFO << "HybridHadronization: " << n_frag_xml_ << " samples per event, "
+             << (resample_per_sample_ ? "thermal partons sampled again for each"
+                                      : "one set of thermal partons for all");
+    beam_remnants_ =
+        GetXMLElementInt({"JetHadronization", "beam_remnants"}, false) == 1;
+    strip_recoil_colour_ =
+        GetXMLElementInt({"JetHadronization", "strip_recoil_colour"}, false) ==
+        1;
+#ifndef USE_3DGlauber
+    if (beam_remnants_)
+      throw std::runtime_error(
+          "HybridHadronization: <beam_remnants>1 needs 3dMCGlauber "
+          "(USE_3DGlauber)");
+#endif
+    tinyxml2::XMLElement* dsp =
+        GetXMLElement({"JetHadronization", "debug_string_pt"}, false);
+    if (dsp != nullptr)
+      dsp->QueryDoubleText(&debug_string_pt_);
+    if (debug_string_pt_ > 0.)
+      JSINFO << "HybridHadronization: string diagnostic for hadrons above "
+             << debug_string_pt_ << " GeV at |eta| < 1 (HybridStringDebug)";
+    debug_bookkeeping_ =
+        GetXMLElement({"JetHadronization", "debug_bookkeeping"}, false) != nullptr &&
+        GetXMLElementInt({"JetHadronization", "debug_bookkeeping"}, false) == 1;
+    if (debug_bookkeeping_)
+      JSINFO << "HybridHadronization: <debug_bookkeeping>1: logging the negative pass's input partons "
+                "(HybridNegInput) and the junction baryons (HybridJunctionBaryon)";
+    tinyxml2::XMLElement* jbm =
+        GetXMLElement({"JetHadronization", "junction_baryon_mmax"}, false);
+    if (jbm != nullptr)
+      jbm->QueryDoubleText(&junction_baryon_mmax_);
+    if (junction_baryon_mmax_ > 0.)
+      JSINFO << "HybridHadronization: junctions with all three legs shared: one baryon up to "
+             << junction_baryon_mmax_ << " GeV, heavier a Y-shaped string in Pythia";
+    else
+      JSINFO << "HybridHadronization: junctions with all three legs shared: always one baryon (original)";
+    tinyxml2::XMLElement* snh =
+        GetXMLElement({"JetHadronization", "scale_negative_hadrons"}, false);
+    scale_negative_hadrons_ =
+        snh == nullptr ||
+        GetXMLElementInt({"JetHadronization", "scale_negative_hadrons"},
+                         false) == 1;
+    tinyxml2::XMLElement* npl =
+        GetXMLElement({"JetHadronization", "negative_pass_local"}, false);
+    negative_pass_local_ =
+        npl == nullptr ||
+        GetXMLElementInt({"JetHadronization", "negative_pass_local"}, false) == 1;
+    tinyxml2::XMLElement* tlf =
+        GetXMLElement({"JetHadronization", "thermal_lab_flow"}, false);
+    thermal_lab_flow_ =
+        tlf == nullptr ||
+        GetXMLElementInt({"JetHadronization", "thermal_lab_flow"}, false) == 1;
+    tinyxml2::XMLElement* nrh =
+        GetXMLElement({"JetHadronization", "negative_pass_reco_holes"}, false);
+    negative_pass_reco_holes_ =
+        nrh == nullptr ||
+        GetXMLElementInt({"JetHadronization", "negative_pass_reco_holes"}, false) == 1;
+    if (!negative_pass_local_)
+      JSINFO << "HybridHadronization: original negative pass: the holes of thermal partons used in "
+             << "recombination are "
+             << (negative_pass_reco_holes_ ? "hadronized (bug item 2 fixed)"
+                                           : "dropped, as released (<negative_pass_reco_holes>0)");
+    tinyxml2::XMLElement* sfh =
+        GetXMLElement({"JetHadronization", "surface_from_hydro"}, false);
+    surface_from_hydro_ =
+        sfh == nullptr ||
+        GetXMLElementInt({"JetHadronization", "surface_from_hydro"}, false) == 1;
+    JSINFO << "HybridHadronization: hadronization surface: "
+           << (surface_from_hydro_
+                   ? "the hydro's own freeze-out surface if it hands one over (Tc from the hydro), else "
+                     "SurfaceFinder at <hydro_Tc>"
+                   : "SurfaceFinder on the stored evolution at <hydro_Tc> " + std::to_string(hydro_Tc) +
+                         " GeV (original)");
+    tinyxml2::XMLElement* tst =
+        GetXMLElement({"JetHadronization", "thermal_surface_tau"}, false);
+    thermal_surface_tau_ =
+        tst == nullptr ||
+        GetXMLElementInt({"JetHadronization", "thermal_surface_tau"}, false) == 1;
+    JSINFO << "HybridHadronization: thermal partons on a 3+1D surface: "
+           << (thermal_lab_flow_
+                   ? "lab flow velocity, number from the rest-frame volume"
+                   : "Milne flow components as lab velocity, number times gamma (original)")
+           << "; surface element "
+           << (thermal_surface_tau_ ? "times tau" : "without tau (original)");
+    tinyxml2::XMLElement* nsm =
+        GetXMLElement({"JetHadronization", "neg_string_mmin"}, false);
+    if (nsm != nullptr)
+      nsm->QueryDoubleText(&neg_string_mmin_);
+    JSINFO << "HybridHadronization: negative pass "
+           << (negative_pass_local_
+                   ? "local: its partons strung among themselves in rapidity "
+                     "(minimum string mass " + std::to_string(neg_string_mmin_) +
+                         " GeV), no recombination"
+                   : "original: recombination, string repair with fake partons at rest");
+    JSINFO << "HybridHadronization: beam remnants "
+           << (beam_remnants_ ? "added (3dMCGlauber's remnant momentum)"
+                              : "not added")
+           << ", recoil colour tags "
+           << (strip_recoil_colour_ ? "dropped" : "kept")
+           << ", negative hadrons "
+           << (scale_negative_hadrons_ ? "scaled to the energy balance"
+                                       : "not scaled");
 
     if (maxM_level > 4) {
       maxM_level = 4;
@@ -603,6 +725,23 @@ void HybridHadronization::InitTask() {
       }
     }
 
+    // <thermal_partons>0: ignore the medium, as without a hydro or brick: no
+    // thermal partons and the partons propagated as in vacuum (part_prop).
+    // E.g. a vacuum p+p reference in a chain whose events may have a fluid.
+    // 1 (default): as before.
+    tinyxml2::XMLElement* thp =
+        GetXMLElement({"JetHadronization", "thermal_partons"}, false);
+    thermal_partons_ =
+        thp == nullptr ||
+        GetXMLElementInt({"JetHadronization", "thermal_partons"}, false) == 1;
+    if (!thermal_partons_) {
+      JSINFO << "HybridHadronization: <thermal_partons>0: the medium is "
+                "ignored (no thermal partons, vacuum propagation)"
+             << ((inhydro || inbrick) ? "" : "; there was none");
+      inhydro = false;
+      inbrick = false;
+    }
+
     // this is only important if a boost invariant 2+1d hydro is used
     xml_doublein =
         GetXMLElementDouble({"JetHadronization", "eta_max_boost_inv"});
@@ -655,9 +794,6 @@ void HybridHadronization::DoHadronization(
   HH_shower.clear();
   parton_collection neg_ptns;
 
-  // pointer to get hydro temperature info
-  std::unique_ptr<FluidCellInfo> check_fluid_info_ptr;
-
   bool boost_invariant = true;
   bool Cartesian_hydro = false;  // not properly initialized by all hydro
                                  // modules at the moment, don't use it
@@ -665,6 +801,9 @@ void HybridHadronization::DoHadronization(
     std::shared_ptr<FluidDynamics> hydro_ptr =
         JetScapeSignalManager::Instance()->GetHydroPointer().lock();
     const EvolutionHistory& bulk_info = hydro_ptr->get_bulk_info();
+    hydro_tau0_ = 0.;
+    hydro_ptr->GetHydroStartTime(hydro_tau0_);  // bug item 16: no lookup before it ends the propagation
+    hydro_tau_max_ = bulk_info.get_data_size() > 0 ? bulk_info.TauMax() : 0.;
 
     boost_invariant = bulk_info.is_boost_invariant();
     Cartesian_hydro = bulk_info.is_Cartesian();
@@ -682,14 +821,37 @@ void HybridHadronization::DoHadronization(
   // as some workflow, e.g. in recomb(), needs them to be integer in some
   // structures. Let's have a workaround and set the tags of partons which are
   // too large for an int value to a new unused value.
+  // <beam_remnants>1: the beam remnants, appended as one more "shower" so their
+  // colour tags are converted with the others; removed again below
+  const bool with_remnants = beam_remnants_;
+  if (with_remnants) {
+    shower.push_back(BeamRemnants());
+  }
   convert_color_tags_to_int_type(shower);
 
   double total_shower_energy = 0.;      // used to scale the negative hadrons
   double total_shower_energy_neg = 0.;  // used to scale the negative hadrons
+  // first remnant in HH_shower (remnants are not propagated to Tc)
+  int first_remnant = std::numeric_limits<int>::max();
   // sort positive partons into HH_shower and negative partons from LBT to
   // neg_ptns
   for (unsigned int ishower = 0; ishower < shower.size(); ++ishower) {
+    const bool is_remnant_list = with_remnants && ishower + 1 == shower.size();
+    if (is_remnant_list) {
+      first_remnant = HH_shower.num();
+      totals_.remnants += shower.at(ishower).size();
+    }
     for (unsigned int ipart = 0; ipart < shower.at(ishower).size(); ++ipart) {
+      {
+        // the liquefier's partons (-11 absorbed, -13 missing momentum, -17 absorbed holes) went to the second
+        // hydro: not hadronized here (as in iColoredHadronization); counted (every fragmentation sample)
+        const int ps = shower.at(ishower).at(ipart)->pstat();
+        if (ps == -11 || ps == -13 || ps == -17) {
+          ++totals_.liquefier_skipped;
+          totals_.liquefier_skipped_e += shower.at(ishower).at(ipart)->e();
+          continue;
+        }
+      }
       HHparton sh_parton;
       sh_parton.is_shower(true);
       sh_parton.id(shower.at(ishower).at(ipart)->pid());
@@ -709,6 +871,12 @@ void HybridHadronization::DoHadronization(
                                               : sqrt(-sh_parton.mass()));
       sh_parton.col(shower.at(ishower).at(ipart)->color());
       sh_parton.acol(shower.at(ishower).at(ipart)->anti_color());
+      if (strip_recoil_colour_ && !is_remnant_list &&
+          shower.at(ishower).at(ipart)->pstat() == 1) {
+        sh_parton.col(0);
+        sh_parton.acol(0);
+        ++totals_.recoils_stripped;
+      }
 
       if (shower.at(ishower).at(ipart)->pstat() > -1) {
         HH_shower.add(sh_parton);
@@ -723,6 +891,9 @@ void HybridHadronization::DoHadronization(
     JSDEBUG << "Shower#" << ishower + 1
             << ". Number of (neg) partons to hadronize: " << neg_ptns.num();
   }
+  if (with_remnants) {
+    shower.pop_back();  // the caller's shower list as it came in
+  }
 
   // sample thermal partons, brick or hydro hypersurface
   // checking to see if we need to sample thermal partons, if either in brick or
@@ -731,6 +902,18 @@ void HybridHadronization::DoHadronization(
                      (GetCurrentEvent() % nreusehydro == 0))
                         ? true
                         : false;
+  if (inhydro) {
+    // resample whenever the hydro ran in this event: with <nReuseHydro> N it
+    // is active (until after the event) in every N-th event, as the counter
+    // above, but it also follows the hydro when an event was skipped (an
+    // exception in a module leaves the hydro's schedule shifted)
+    std::shared_ptr<FluidDynamics> hydro_ptr =
+        JetScapeSignalManager::Instance()->GetHydroPointer().lock();
+    runsampler = HH_thermal.num() == 0 || (hydro_ptr && hydro_ptr->GetActive());
+    if (sample_ > 0) {  // an extra sample (<n_frag> > 1): on request only
+      runsampler = n_frag_xml_ > 1 && resample_per_sample_;
+    }
+  }
 
   if (runsampler && inbrick) {
     HH_thermal.clear();  // emptying the thermal partons if we're resampling
@@ -777,53 +960,117 @@ void HybridHadronization::DoHadronization(
     }
   } else if (runsampler && inhydro) {
     HH_thermal.clear();  // emptying the thermal partons if we're resampling
-    std::vector<SurfaceCellInfo> surface_cells;
-    GetHydroHyperSurface(hydro_Tc, surface_cells);
-    /*std::cout << "\n\n     Surface Cells\n";
-    for(int icel=0; icel<surface_cells.size(); ++icel){
-        if(icel % int(surface_cells.size()/100) != 0){continue;}
-        std::cout << surface_cells[icel].tau << ":" << surface_cells[icel].eta
-    << ":" << surface_cells[icel].x << ":" << surface_cells[icel].y << ",   ";
-        std::cout << surface_cells[icel].vx << ":" << surface_cells[icel].vy <<
-    ":" << surface_cells[icel].vz << ",   "; std::cout <<
-    surface_cells[icel].qgp_fraction << ":" << surface_cells[icel].temperature
-    << ":" << surface_cells[icel].pressure << "\n";
-    }
-    std::cout << "\n\n";*/
-
-    // Preallocate memory for surface
+    // an extra sample (<n_frag> > 1, <resample_per_sample> 1) samples the
+    // thermal partons again, from the surface of the event's first sampling
+    const bool use_cache = n_frag_xml_ > 1 && resample_per_sample_;
+    const bool from_cache = sample_ > 0 && use_cache && !surface_cache_.empty();
     std::vector<std::vector<double>> surface;
-    surface.reserve(surface_cells.size());
-    for (const auto& cell_info : surface_cells) {
-      std::vector<double> cell = {
-          cell_info.tau,
-          cell_info.x,
-          cell_info.y,
-          cell_info.eta,
-          cell_info.d3sigma_mu[0],
-          cell_info.d3sigma_mu[1],
-          cell_info.d3sigma_mu[2],
-          cell_info.d3sigma_mu[3],
-          cell_info.temperature,
-          cell_info.umu[1] / cell_info.umu[0],  // vx
-          cell_info.umu[2] / cell_info.umu[0],  // vy
-          cell_info.umu[3] / cell_info.umu[0]   // vz
-      };
-      surface.emplace_back(std::move(cell));
-    }
+    if (!from_cache) {
+      std::vector<SurfaceCellInfo> surface_cells;
+      // the hydro's own freeze-out surface if it handed one to the framework
+      // (MUSIC: <surface_in_memory>1, <freeze_out_surface>1, <skip_surface>0);
+      // then the hydro sets Tc (its freeze-out temperature), not <hydro_Tc>.
+      // Otherwise SurfaceFinder on the stored evolution at <hydro_Tc>.
+      std::shared_ptr<FluidDynamics> hydro_ptr =
+          JetScapeSignalManager::Instance()->GetHydroPointer().lock();
+      if (hydro_ptr && surface_from_hydro_) {  // <surface_from_hydro>0: SurfaceFinder at <hydro_Tc>
+        hydro_ptr->getSurfaceCellVector(surface_cells);
+      }
+      if (!surface_cells.empty()) {
+        double T_fo = hydro_ptr->GetHydroFreezeOutTemperature();
+        if (T_fo <= 0.) {  // not set by the hydro: its surface's mean temperature
+          double sum = 0.;
+          for (const auto& c : surface_cells)
+            sum += c.temperature;
+          T_fo = sum / double(surface_cells.size());
+        }
+        if (std::abs(T_fo - hydro_Tc) > 1e-6) {
+          JSINFO << "HybridHadronization: the hydro's surface (" << surface_cells.size()
+                 << " cells): Tc = " << T_fo << " GeV, the hydro's freeze-out "
+                 << "temperature (<hydro_Tc> " << hydro_Tc << " not used)";
+        }
+        hydro_Tc = T_fo;
+        ++totals_.surfaces_hydro;
+      } else {
+        GetHydroHyperSurface(hydro_Tc, surface_cells);
+        ++totals_.surfaces_finder;
+      }
+      /*std::cout << "\n\n     Surface Cells\n";
+      for(int icel=0; icel<surface_cells.size(); ++icel){
+          if(icel % int(surface_cells.size()/100) != 0){continue;}
+          std::cout << surface_cells[icel].tau << ":" << surface_cells[icel].eta
+      << ":" << surface_cells[icel].x << ":" << surface_cells[icel].y << ",   ";
+          std::cout << surface_cells[icel].vx << ":" << surface_cells[icel].vy <<
+      ":" << surface_cells[icel].vz << ",   "; std::cout <<
+      surface_cells[icel].qgp_fraction << ":" << surface_cells[icel].temperature
+      << ":" << surface_cells[icel].pressure << "\n";
+      }
+      std::cout << "\n\n";*/
 
+      // Preallocate memory for surface
+      surface.reserve(surface_cells.size());
+      for (const auto& cell_info : surface_cells) {
+        // the cell's flow velocity: <thermal_lab_flow>1 converts the Milne four-velocity (u^tau, u^x, u^y,
+        // tau u^eta) to the lab frame with the cell's eta_s (the sampler converts position and dsigma the same way)
+        // (the original expressions, in the surface's own precision, unless converted)
+        double vx = cell_info.umu[1] / cell_info.umu[0];
+        double vy = cell_info.umu[2] / cell_info.umu[0];
+        double vz = cell_info.umu[3] / cell_info.umu[0];
+        if (thermal_lab_flow_ && !boost_invariant && !Cartesian_hydro) {
+          const double ch = std::cosh(cell_info.eta), sh = std::sinh(cell_info.eta);
+          const double u_t = cell_info.umu[0] * ch + cell_info.umu[3] * sh;
+          const double u_z = cell_info.umu[0] * sh + cell_info.umu[3] * ch;
+          vx = cell_info.umu[1] / u_t;
+          vy = cell_info.umu[2] / u_t;
+          vz = u_z / u_t;
+        }
+        std::vector<double> cell = {
+            cell_info.tau,
+            cell_info.x,
+            cell_info.y,
+            cell_info.eta,
+            cell_info.d3sigma_mu[0],
+            cell_info.d3sigma_mu[1],
+            cell_info.d3sigma_mu[2],
+            cell_info.d3sigma_mu[3],
+            cell_info.temperature,
+            vx,
+            vy,
+            vz
+        };
+        surface.emplace_back(std::move(cell));
+      }
+      if (use_cache)
+        surface_cache_ = std::move(surface);
+    }
+    const std::vector<std::vector<double>>& surf =
+        use_cache ? surface_cache_ : surface;
+
+    // initializing sampler with random seed; every sampling of the run its own
+    // (the first as before), so the hydro events of a run do not get the same
+    // random numbers
     ThermalPartonSampler part_samp(
-        rand_seed, hydro_Tc);  // initializing sampler with random seed
-    part_samp.set_hypersurface(surface);
+        rand_seed == 0 ? 0u : rand_seed + (unsigned int)totals_.samplings,
+        hydro_Tc);
+    part_samp.set_hypersurface(surf);
+    // 3+1D only (sample_3p1d); the 2+1D and brick samplers are unchanged
+    part_samp.set_surface_fixes(thermal_lab_flow_, thermal_surface_tau_);
     if (boost_invariant) {
       part_samp.sample_2p1d(eta_max_boost_inv);
     } else {
       part_samp.sample_3p1d(Cartesian_hydro);
     }
 
-    JSINFO << "Hydro was sampled, generating " << part_samp.nTot()
-           << " partons (" << part_samp.th_nL() << " light, "
-           << part_samp.th_nS() << " strange).";
+    if (sample_ == 0) {
+      JSINFO << "Hydro was sampled, generating " << part_samp.nTot()
+             << " partons (" << part_samp.th_nL() << " light, "
+             << part_samp.th_nS() << " strange).";
+    } else {
+      VERBOSE(2) << "Hydro was sampled again (sample " << sample_ << "), "
+                 << part_samp.nTot() << " partons.";
+    }
+    ++totals_.samplings;
+    totals_.thermal_sampled += part_samp.nTot();
 
     for (int ith = 0; ith < part_samp.nTot(); ++ith) {
       HHparton thparton;
@@ -885,6 +1132,9 @@ void HybridHadronization::DoHadronization(
   // checking to see if partons are inside medium, and if so then propagate all
   // partons to hypersurface! also can propagate by part_prop time
   for (int i_sh = 0; i_sh < HH_shower.num(); ++i_sh) {
+    if (i_sh >= first_remnant) {
+      break;  // beam remnants: outside the medium, not propagated
+    }
     double vel[3];
     vel[0] = HH_shower[i_sh].px() / HH_shower[i_sh].e();
     vel[1] = HH_shower[i_sh].py() / HH_shower[i_sh].e();
@@ -893,20 +1143,7 @@ void HybridHadronization::DoHadronization(
     if (inbrick && HH_shower[i_sh].x_t() < brickL) {
       t_dif = brickL - HH_shower[i_sh].x_t();
     } else if (inhydro) {
-      int i = 0;
-      double temp = 999999.;
-      while (temp > hydro_Tc) {
-        double tnow = HH_shower[i_sh].x_t() + delta_t * double(i);
-        double xnow = HH_shower[i_sh].x() + vel[0] * delta_t * double(i);
-        double ynow = HH_shower[i_sh].y() + vel[1] * delta_t * double(i);
-        double znow = HH_shower[i_sh].z() + vel[2] * delta_t * double(i);
-        GetHydroCellSignal(tnow, xnow, ynow, znow, check_fluid_info_ptr);
-        temp = check_fluid_info_ptr->temperature;
-        if (temp <= hydro_Tc) {
-          t_dif = delta_t * double(i);
-        }
-        ++i;
-      }
+      t_dif = TimeToSurface(HH_shower[i_sh], vel, totals_.before_start_pos, totals_.before_start_moved_pos);
     }
     double max_t_dif = std::max(t_dif, part_prop);
     HH_shower[i_sh].x(HH_shower[i_sh].x() + vel[0] * max_t_dif);
@@ -927,20 +1164,7 @@ void HybridHadronization::DoHadronization(
     if (inbrick && neg_ptns[i_sh].x_t() < brickL) {
       t_dif = brickL - neg_ptns[i_sh].x_t();
     } else if (inhydro) {
-      int i = 0;
-      double temp = 999999.;
-      while (temp > hydro_Tc) {
-        double tnow = neg_ptns[i_sh].x_t() + delta_t * double(i);
-        double xnow = neg_ptns[i_sh].x() + vel[0] * delta_t * double(i);
-        double ynow = neg_ptns[i_sh].y() + vel[1] * delta_t * double(i);
-        double znow = neg_ptns[i_sh].z() + vel[2] * delta_t * double(i);
-        GetHydroCellSignal(tnow, xnow, ynow, znow, check_fluid_info_ptr);
-        temp = check_fluid_info_ptr->temperature;
-        if (temp <= hydro_Tc) {
-          t_dif = delta_t * double(i);
-        }
-        ++i;
-      }
+      t_dif = TimeToSurface(neg_ptns[i_sh], vel, totals_.before_start_neg, totals_.before_start_moved_neg);
     }
     double max_t_dif = std::max(t_dif, part_prop);
     neg_ptns[i_sh].x(neg_ptns[i_sh].x() + vel[0] * max_t_dif);
@@ -963,7 +1187,9 @@ void HybridHadronization::DoHadronization(
   }*/
 
   // separately running over positive and negative partons
+  double neg_sh_recofactor_store = -1.;  // <negative_pass_local>: sh_recofactor to restore
   for (int pos_ptn = 1; pos_ptn >= 0; --pos_ptn) {
+    in_negative_pass_ = (pos_ptn == 0);  // for <debug_string_pt>
     double tmp_threco =
         th_recofactor;  // need to keep track of th_recofactor (strength) to
                         // disable it for negative partons
@@ -991,6 +1217,19 @@ void HybridHadronization::DoHadronization(
         if (HH_thermal[i].is_used()) {
           HH_thermal[i].is_used(false);
           HH_shower.add(HH_thermal[i]);
+          // bug item 2: a thermal parton used in the positive pass's recombination keeps status 1 from it, and the
+          // negative pass only hadronizes partons of status 0, so its hole was dropped and its energy never
+          // subtracted. With <negative_pass_reco_holes>1 (default) the hole starts the negative pass like every
+          // other one; 0 keeps the released behaviour in the original pass. The local negative pass resets every
+          // status anyway (tag_negative_strings), so it always hadronizes these holes.
+          if (HH_thermal[i].status() != 0) {
+            if (negative_pass_local_ || negative_pass_reco_holes_) {
+              HH_shower[HH_shower.num() - 1].status(0);
+              ++totals_.reco_holes_given;
+            } else {
+              ++totals_.reco_holes_dropped;
+            }
+          }
         }
       }
 
@@ -1000,16 +1239,51 @@ void HybridHadronization::DoHadronization(
         HH_shower.add(HH_recomb_extrapartons[i]);
       }
 
+      if (debug_bookkeeping_) {  // kind h: hole (neg_ptns), t: thermal hole (reco 1: used in recombination,
+                                 // 0: as a string end), x: recombination extra
+        const int nh = neg_ptns.num(), nx = HH_recomb_extrapartons.num(), n = HH_shower.num();
+        for (int i = 0; i < n; ++i) {
+          const char kind = (i < nh) ? 'h' : ((i >= n - nx) ? 'x' : 't');
+          JSINFO << "HybridNegInput event " << totals_.events - sample_ << " sample " << sample_ << " kind "
+                 << kind << " reco " << int(HH_shower[i].used_reco()) << " fake "
+                 << int(HH_shower[i].is_fakeparton()) << " id " << HH_shower[i].id() << " p "
+                 << HH_shower[i].e() << " " << HH_shower[i].px() << " " << HH_shower[i].py() << " "
+                 << HH_shower[i].pz();
+        }
+      }
       if (HH_shower.num() != 0) {
         th_recofactor = 0.;  // killing thermal + negative parton recombination.
         maxB_level = -1;  // disable baryon recombination for negative partons
+        if (negative_pass_local_) {  // strings among the negative partons, local in
+                                     // rapidity; no recombination (restored below)
+          totals_.neg_partons += HH_shower.num();
+          totals_.neg_untagged += tag_negative_strings(HH_shower);
+          neg_sh_recofactor_store = sh_recofactor;
+          sh_recofactor = 0.;
+        }
       }  // do this only if there are negative partons, otherwise the baryon
          // recombination would be switched off after the first event without
          // negative partons
     }
     if (HH_shower.num() == 0) {
+      if (pos_ptn == 1) {
+        // a positive pass without partons borrows no thermal partons; its
+        // attempt loop, which resets their flags, is skipped. Reset the flags
+        // here, or those left by the last negative pass (all used) would turn
+        // the whole thermal list into thermal holes in this negative pass.
+        ++totals_.empty_positive;
+        for (int i = 0; i < HH_thermal.num(); ++i) {
+          HH_thermal[i].is_used(false);
+          HH_thermal[i].used_reco(false);
+          HH_thermal[i].used_str(false);
+        }
+      }
       th_recofactor = tmp_threco;
       maxB_level = tmp_maxB_level;
+      if (neg_sh_recofactor_store >= 0.) {
+        sh_recofactor = neg_sh_recofactor_store;
+        neg_sh_recofactor_store = -1.;
+      }
       reco_hadrons_pythia = tmp_reco_hadrons_pythia;
       if (pythia_decays == "off") {
         pythia.readString("HadronLevel:Decay = off");
@@ -1117,12 +1391,27 @@ void HybridHadronization::DoHadronization(
         HH_showerptns.remove(i_show);
       }
 
+      // only colour singlets in this pass (e.g. a photon left after every
+      // coloured parton was deposited or skipped): nothing to string or to
+      // recombine (stringform() and recomb() read HH_showerptns[...] unchecked
+      // and would throw); the singlets in HH_hadrons go through invoke_py()
+      // and the output below as usual, no thermal parton is borrowed
+      const bool singlets_only = (HH_showerptns.num() == 0);
+      if (singlets_only && attempt_num == 0) {
+        if (pos_ptn == 1)
+          ++totals_.singlets_only_pos;
+        else
+          ++totals_.singlets_only_neg;
+      }
+
       // setting up the strings appropriately for showers - assumes that color
       // tags are set. if there are colored particles without set color tags, it
       // will dump those partons in particular into a single string
       int num_strings = 0;
-      stringform();
-      num_strings = HH_showerptns[HH_showerptns.num() - 1].string_id();
+      if (!singlets_only) {
+        stringform();
+        num_strings = HH_showerptns[HH_showerptns.num() - 1].string_id();
+      }
 
       // last attempt in hadronization is done without recombination
       double sh_recofactor_store = sh_recofactor;
@@ -1138,7 +1427,8 @@ void HybridHadronization::DoHadronization(
       }
 
       // running recombination
-      recomb();
+      if (!singlets_only)
+        recomb();
       sh_recofactor = sh_recofactor_store;
 
       // function to prepare strings for input into PYTHIA8
@@ -1229,13 +1519,23 @@ void HybridHadronization::DoHadronization(
       }
       ++attempt_num;
     }
+    if (attempt_num > 1) {
+      totals_.retries += attempt_num - 1;
+    }
+    if (pos_ptn == 1) {  // fakes of the positive pass (all its attempts); the
+                         // first four of an event get pz = +-eCM/6
+      totals_.fakes_pos += number_p_fake;
+      totals_.fakes_pos_pz += std::min(number_p_fake, 4);
+    }
 
     if (!run_successfully) {
       HH_hadrons.clear();
       if (pos_ptn == 1) {
         JSWARN << "This event could not be hadronized.";
+        ++totals_.failed;
       } else {
         JSWARN << "The negative partons of this event could not be hadronized.";
+        ++totals_.failed_neg;
       }
     }
 
@@ -1243,9 +1543,21 @@ void HybridHadronization::DoHadronization(
     // conserved when subtracting negative hadrons from the positive ones
     if (pos_ptn == 0) {
       if (HH_hadrons.num() > 0) {
-        scale_kinematics_negative_hadrons(
+        const double f = scale_kinematics_negative_hadrons(
             HH_hadrons, total_shower_energy - total_shower_energy_neg,
-            energy_hadrons);
+            energy_hadrons, scale_negative_hadrons_);
+        if (!std::isfinite(f)) {
+          ++totals_.neg_scale_nonfinite;
+        } else if (f < 0.) {
+          ++totals_.neg_scale_skipped;
+        } else {
+          ++totals_.neg_scale_n;
+          totals_.neg_scale_sum += f;
+          totals_.neg_scale_min = std::min(totals_.neg_scale_min, f);
+          totals_.neg_scale_max = std::max(totals_.neg_scale_max, f);
+          if (f > 1.2)
+            ++totals_.neg_scale_above;
+        }
       }
     }
 
@@ -1264,6 +1576,14 @@ void HybridHadronization::DoHadronization(
         FourVector x(HH_hadrons[iHad].pos());
         hOut.push_back(
             std::make_shared<Hadron>(Hadron(lab, idH, stat, p, x, mH)));
+        if (pos_ptn == 0) {
+          ++totals_.hadrons_neg;
+        } else {
+          ++totals_.hadrons;
+          if (std::abs(stat) % 10 == 2) {
+            ++totals_.hadrons_shth;
+          }
+        }
 
         if (pos_ptn == 1) {  // used for scaling of negative hadrons
           energy_hadrons += HH_hadrons[iHad].e();
@@ -1272,19 +1592,345 @@ void HybridHadronization::DoHadronization(
     }
     th_recofactor = tmp_threco;
     maxB_level = tmp_maxB_level;
+    if (neg_sh_recofactor_store >= 0.) {
+      sh_recofactor = neg_sh_recofactor_store;
+      neg_sh_recofactor_store = -1.;
+    }
     reco_hadrons_pythia = tmp_reco_hadrons_pythia;
     if (pythia_decays == "off") {
       pythia.readString("HadronLevel:Decay = off");
       pythia.init();
     }
   }
+  ++totals_.events;
+  totals_.fakes += number_p_fake;
+}
+
+// The beam remnants of the event's hard scatterings, as iColored adds them:
+// each remnant parton of the hard process (ISRRotation) gets 1/N of
+// 3dMCGlauber's projectile or target remnant momentum (N hard scatterings),
+// massless. They enter as positive partons (status 0) with their colour tags.
+vector<shared_ptr<Parton>> HybridHadronization::BeamRemnants() {
+  vector<shared_ptr<Parton>> out;
+#ifdef USE_3DGlauber
+  auto ini = JetScapeSignalManager::Instance()->GetInitialStatePointer().lock();
+  auto Hard = JetScapeSignalManager::Instance()->GetHardProcessPointer().lock();
+  if (!ini || !Hard || Hard->GetTaskList().size() < 2)
+    throw std::runtime_error(
+        "HybridHadronization <beam_remnants>1: no 3dMCGlauber hard process");
+  auto MCGsecond = std::dynamic_pointer_cast<MCGlauberGenStringWrapper>(
+      Hard->GetTaskList()[1]);
+  if (!MCGsecond)
+    throw std::runtime_error(
+        "HybridHadronization <beam_remnants>1: the hard process's second task "
+        "is not MCGlauberGenStringWrapper");
+  auto Remnants = Hard->GetRemnants();
+  if (2 * ini->pTHat.size() != Remnants.size()) {
+    throw std::runtime_error(
+        "HybridHadronization: not enough remnants = " +
+        std::to_string(Remnants.size()) +
+        " scatterings = " + std::to_string(ini->pTHat.size()));
+  }
+  const double n_hard = double(ini->pTHat.size());
+  const std::vector<double> proj = MCGsecond->Get_Proj_Remnant();
+  const std::vector<double> targ = MCGsecond->Get_Targ_Remnant();
+  for (const auto& Rem : Remnants) {
+    const std::vector<double>& share = (Rem.pz() >= 0) ? proj : targ;
+    const double px = Rem.px() + share[1] / n_hard;
+    const double py = Rem.py() + share[2] / n_hard;
+    const double pz = share[3] / n_hard;
+    const double e = std::sqrt(px * px + py * py + pz * pz);
+    auto p = std::make_shared<Parton>(Rem);
+    p->reset_momentum(px, py, pz, e);
+    p->set_stat(0);
+    out.push_back(p);
+  }
+#endif
+  return out;
+}
+
+// The time a parton moves on its straight line (velocity vel) to Hybrid's hadronization surface in a hydro: steps
+// of <Eloss><deltaT> until the cell temperature is at or below Tc. A parton not above Tc at its first lookup is
+// outside the fluid and stays where it is (time 0), as in vacuum.
+// Bug item 16. The hydro has no cells before its start time tau0 (a lookup there gives T = 0), and a fluid fed by
+// sources (3dMCGlauber's strings) is still building up after tau0: at the first step after it a parton's cell can
+// be below Tc although its line crosses fluid above Tc a little later (more so away from mid-rapidity). The
+// original loop read both as "outside the fluid", so a parton handed over before the start (A+A with initial-state
+// radiation: mostly soft partons of the hard process that never interacted) was never moved. Now, for a parton
+// handed over before the start (tau = sqrt(t^2 - z^2) < tau0 at its hand-over point):
+//   1. the steps with tau < tau0 on its line are skipped without a lookup;
+//   2. from the first step at tau >= tau0 its line is followed while T <= Tc, until it meets fluid above Tc;
+//      if it does not before the end of the stored evolution (tau > its last time), it stays where it was;
+//   3. from there the rule above holds (propagated until T <= Tc).
+// Counted per run: before the start; propagated at the first step after tau0; propagated after following the line
+// (step 2); never in fluid above Tc. A parton handed over at tau >= tau0 is treated exactly as before.
+double HybridHadronization::TimeToSurface(HHparton& p, const double vel[3], long& n_before, long& n_moved) {
+  constexpr int kMaxSteps = 100000;
+  int i = 0;
+  if (hydro_tau0_ > 0.) {
+    const double tau02 = hydro_tau0_ * hydro_tau0_;
+    auto tau2 = [&](int k) {
+      const double t = p.x_t() + delta_t * double(k), z = p.z() + vel[2] * delta_t * double(k);
+      return t * t - z * z;
+    };
+    if (tau2(0) < tau02) {
+      ++n_before;
+      while (tau2(i) < tau02) {
+        if (++i >= kMaxSteps)
+          return 0.;
+      }
+    }
+  }
+  std::unique_ptr<FluidCellInfo> check_fluid_info_ptr;
+  if (i > 0) {
+    // step 2 above: follow the line while T <= Tc, bounded by the end of the stored evolution
+    const int i_start = i;
+    while (true) {
+      const double tn = p.x_t() + delta_t * double(i), zn = p.z() + vel[2] * delta_t * double(i);
+      if (hydro_tau_max_ <= 0. || tn * tn - zn * zn > hydro_tau_max_ * hydro_tau_max_ || i >= kMaxSteps)
+        return 0.;
+      GetHydroCellSignal(tn, p.x() + vel[0] * delta_t * double(i), p.y() + vel[1] * delta_t * double(i), zn,
+                         check_fluid_info_ptr);
+      if (check_fluid_info_ptr->temperature > hydro_Tc)
+        break;
+      ++i;
+    }
+    if (i > i_start)
+      ++totals_.before_start_late;
+  }
+  const int i0 = i;
+  double t_dif = 0.;
+  double temp = 999999.;
+  while (temp > hydro_Tc) {
+    double tnow = p.x_t() + delta_t * double(i);
+    double xnow = p.x() + vel[0] * delta_t * double(i);
+    double ynow = p.y() + vel[1] * delta_t * double(i);
+    double znow = p.z() + vel[2] * delta_t * double(i);
+    GetHydroCellSignal(tnow, xnow, ynow, znow, check_fluid_info_ptr);
+    temp = check_fluid_info_ptr->temperature;
+    if (temp <= hydro_Tc) {
+      t_dif = i > i0 ? delta_t * double(i) : 0.;  // not above Tc at its first lookup: never in the fluid
+    }
+    ++i;
+  }
+  if (i0 > 0 && t_dif > 0.)
+    ++n_moved;
+  return t_dif;
+}
+
+void HybridHadronization::BeginSample(int k) {
+  sample_ = k;
+  if (k > 0 && !in_extra_samples_) {
+    in_extra_samples_ = true;
+    sample0_totals_ = totals_;
+  }
+}
+
+void HybridHadronization::EndSamples() {
+  if (in_extra_samples_) {  // the run totals stay sample 0's
+    const HybridTotals t = totals_;
+    totals_ = sample0_totals_;
+    totals_.samplings = t.samplings;  // also the seeds of the next samplings
+    totals_.thermal_sampled = t.thermal_sampled;
+    totals_.extra_samples += n_frag_xml_ - 1;
+    totals_.extra_failed += (t.failed - sample0_totals_.failed) +
+                            (t.failed_neg - sample0_totals_.failed_neg);
+    // the negative hadrons' energy factor: over every sample
+    totals_.neg_scale_n = t.neg_scale_n;
+    totals_.neg_scale_skipped = t.neg_scale_skipped;
+    totals_.neg_scale_above = t.neg_scale_above;
+    totals_.neg_scale_sum = t.neg_scale_sum;
+    totals_.neg_scale_min = t.neg_scale_min;
+    totals_.neg_scale_max = t.neg_scale_max;
+    totals_.junction_baryons = t.junction_baryons;
+    totals_.junction_strings = t.junction_strings;
+    totals_.liquefier_skipped = t.liquefier_skipped;
+    totals_.liquefier_skipped_e = t.liquefier_skipped_e;
+    totals_.empty_positive = t.empty_positive;
+    totals_.neg_scale_nonfinite = t.neg_scale_nonfinite;
+    totals_.singlets_only_pos = t.singlets_only_pos;
+    totals_.reco_holes_given = t.reco_holes_given;
+    totals_.reco_holes_dropped = t.reco_holes_dropped;
+    totals_.singlets_only_neg = t.singlets_only_neg;
+    in_extra_samples_ = false;
+  }
+  sample_ = 0;
+}
+
+void HybridHadronization::FinishTask() {
+  const HybridTotals& t = totals_;
+  if (t.events == 0)
+    return;
+  const double n = double(t.events);
+  JSINFO << "HybridHadronization: summary: " << t.events
+         << " events, not hadronized " << t.failed << " (negative partons "
+         << t.failed_neg << "), retries " << t.retries << ", fake partons "
+         << t.fakes << " (" << t.fakes / n << " per event; positive pass "
+         << t.fakes_pos << ", of them with pz = +-eCM/6 " << t.fakes_pos_pz
+         << ")";
+  JSINFO << "HybridHadronization:   thermal samplings " << t.samplings << " ("
+         << (t.samplings ? double(t.thermal_sampled) / t.samplings : 0.)
+         << " thermal partons each; surfaces: the hydro's " << t.surfaces_hydro
+         << ", SurfaceFinder's " << t.surfaces_finder << ", Tc " << hydro_Tc
+         << " GeV), extra samples " << t.extra_samples << " (not hadronized "
+         << t.extra_failed << "), beam remnants " << t.remnants
+         << ", recoils without colour " << t.recoils_stripped;
+  JSINFO << "HybridHadronization:   hadrons " << t.hadrons << " ("
+         << t.hadrons / n << " per event, shower-thermal " << t.hadrons_shth
+         << "), negative hadrons " << t.hadrons_neg;
+  JSINFO << "HybridHadronization:   negative hadrons' energy factor ("
+         << (scale_negative_hadrons_ ? "applied" : "not applied")
+         << ", all samples): " << t.neg_scale_n << " negative passes, mean "
+         << (t.neg_scale_n ? t.neg_scale_sum / t.neg_scale_n : 0.) << ", min "
+         << (t.neg_scale_n ? t.neg_scale_min : 0.) << ", max "
+         << t.neg_scale_max << ", above 1.2 in " << t.neg_scale_above
+         << "; none (factor < 0) in " << t.neg_scale_skipped
+         << ", not finite (left as they are) in " << t.neg_scale_nonfinite;
+  if (t.liquefier_skipped)
+    JSINFO << "HybridHadronization:   liquefier partons skipped (pstat -11, -13, -17; all samples): "
+           << t.liquefier_skipped << ", energy " << t.liquefier_skipped_e << " GeV";
+  if (t.empty_positive)
+    JSINFO << "HybridHadronization:   positive passes without partons (all samples): " << t.empty_positive
+           << " (thermal partons' flags reset, no thermal holes from them)";
+  if (t.singlets_only_pos || t.singlets_only_neg)
+    JSINFO << "HybridHadronization:   passes with colour singlets only (all samples): positive "
+           << t.singlets_only_pos << ", negative " << t.singlets_only_neg
+           << " (no strings, no recombination; the singlets go out as they are)";
+  if (t.before_start_pos || t.before_start_neg) {
+    const long nb = t.before_start_pos + t.before_start_neg,
+               nm = t.before_start_moved_pos + t.before_start_moved_neg;
+    JSINFO << "HybridHadronization:   partons handed over before the hydro's start (tau0 " << hydro_tau0_
+           << " fm/c): " << nb << " (positive " << t.before_start_pos << ", negative " << t.before_start_neg
+           << "); propagated at the first step after tau0 " << nm - t.before_start_late
+           << ", propagated after following the line " << t.before_start_late
+           << ", never in fluid above Tc (left as in vacuum) " << nb - nm;
+  }
+  if (t.reco_holes_given || t.reco_holes_dropped)
+    JSINFO << "HybridHadronization:   holes of thermal partons used in recombination (all samples): "
+           << t.reco_holes_given << " hadronized in the negative pass, " << t.reco_holes_dropped
+           << " dropped (" << (negative_pass_local_ ? "local negative pass"
+                               : negative_pass_reco_holes_ ? "original pass, <negative_pass_reco_holes>1"
+                                                           : "original pass, <negative_pass_reco_holes>0, as released")
+           << ")";
+  JSINFO << "HybridHadronization:   junctions with all three legs shared (all samples): " << t.junction_baryons
+         << " made one baryon, " << t.junction_strings << " a Y-shaped string (<junction_baryon_mmax> "
+         << junction_baryon_mmax_ << " GeV)";
+  if (negative_pass_local_)
+    JSINFO << "HybridHadronization:   local negative pass: " << t.neg_partons
+           << " negative partons, " << t.neg_strings << " strings among them, "
+           << t.neg_untagged << " left to the string repair (flavour imbalance)";
+}
+
+// <negative_pass_local>: the negative partons sh strung among themselves before the negative pass, local in
+// rapidity. Every colour tag and status is reset (all thermal holes are hadronized). Quarks (and anti-diquarks) are paired with antiquarks (and diquarks) in
+// order of rapidity: each takes the free partner nearest in rapidity among those giving a string of at least
+// neg_string_mmin_ (the nearest one if none does). Gluons go into the string whose end is nearest in rapidity,
+// ordered along it; gluons without any quark string form one closed loop (two or more). Partons left by a
+// flavour imbalance stay untagged for the original string repair. Returns their number.
+int HybridHadronization::tag_negative_strings(parton_collection& sh) {
+  auto rap = [](HHparton& p) {
+    double ep = std::max(p.e() + p.pz(), 1e-12), em = std::max(p.e() - p.pz(), 1e-12);
+    return 0.5 * std::log(ep / em);
+  };
+  std::vector<int> qk, ab, gl;   // colour triplets, antitriplets, gluons
+  for (int i = 0; i < sh.num(); ++i) {
+    int id = sh[i].id(), aid = std::abs(id);
+    bool diq = aid >= 1103 && aid <= 5503 && (aid / 10) % 10 == 0;
+    if (id != 21 && aid > 6 && !diq)   // colour singlets (hadrons, leptons, photons): left alone
+      continue;
+    sh[i].col(0);
+    sh[i].acol(0);
+    sh[i].status(0);       // the holes of thermal partons used in the positive pass's recombination keep
+    sh[i].is_used(false);  // status 1 from it and would never be hadronized (dropped in the original pass)
+    if (id == 21)
+      gl.push_back(i);
+    else if ((id >= 1 && id <= 6) || (diq && id < 0))   // quark, anti-diquark: colour triplet
+      qk.push_back(i);
+    else                                               // antiquark, diquark: antitriplet
+      ab.push_back(i);
+  }
+  std::vector<double> yq(qk.size()), ya(ab.size());
+  for (size_t a = 0; a < qk.size(); ++a) yq[a] = rap(sh[qk[a]]);
+  for (size_t b = 0; b < ab.size(); ++b) ya[b] = rap(sh[ab[b]]);
+  auto mass2 = [&](int i, int j) {
+    double e = sh[i].e() + sh[j].e(), px = sh[i].px() + sh[j].px(),
+           py = sh[i].py() + sh[j].py(), pz = sh[i].pz() + sh[j].pz();
+    return e * e - px * px - py * py - pz * pz;
+  };
+  std::vector<int> oq(qk.size());
+  for (size_t a = 0; a < qk.size(); ++a) oq[a] = int(a);
+  std::sort(oq.begin(), oq.end(), [&](int x, int y) { return yq[x] < yq[y]; });
+  std::vector<bool> taken(ab.size(), false);
+  struct Str { int q, a; std::vector<int> g; };
+  std::vector<Str> strs;
+  const double m2min = neg_string_mmin_ * neg_string_mmin_;
+  for (int a : oq) {
+    int best = -1, nearest = -1;
+    double dbest = 1e30, dnear = 1e30;
+    for (size_t b = 0; b < ab.size(); ++b) {
+      if (taken[b]) continue;
+      double d = std::abs(yq[a] - ya[b]);
+      if (d < dnear) { dnear = d; nearest = int(b); }
+      if (d < dbest && mass2(qk[a], ab[b]) >= m2min) { dbest = d; best = int(b); }
+    }
+    int b = (best >= 0) ? best : nearest;
+    if (b < 0) break;
+    taken[b] = true;
+    strs.push_back({qk[a], ab[b], {}});
+  }
+  int untagged = 0;
+  for (size_t a = 0; a < qk.size(); ++a) {
+    bool used = false;
+    for (auto& s : strs) if (s.q == qk[a]) used = true;
+    if (!used) ++untagged;
+  }
+  for (size_t b = 0; b < ab.size(); ++b) if (!taken[b]) ++untagged;
+  int tag = 100;
+  if (!strs.empty()) {
+    for (int gi : gl) {               // gluon into the string with the nearest end in rapidity
+      double yg = rap(sh[gi]), dmin = 1e30;
+      size_t smin = 0;
+      for (size_t k = 0; k < strs.size(); ++k) {
+        double d = std::min(std::abs(yg - rap(sh[strs[k].q])), std::abs(yg - rap(sh[strs[k].a])));
+        if (d < dmin) { dmin = d; smin = k; }
+      }
+      strs[smin].g.push_back(gi);
+    }
+    for (auto& s : strs) {            // q -> gluons ordered from the quark's to the antiquark's rapidity -> qbar
+      double y0 = rap(sh[s.q]), y1 = rap(sh[s.a]);
+      double dir = (y1 >= y0) ? 1. : -1.;
+      std::sort(s.g.begin(), s.g.end(), [&](int x, int y) { return dir * rap(sh[x]) < dir * rap(sh[y]); });
+      int t = ++tag;
+      sh[s.q].col(t);
+      for (int gi : s.g) {
+        sh[gi].acol(t);
+        t = ++tag;
+        sh[gi].col(t);
+      }
+      sh[s.a].acol(t);
+      ++totals_.neg_strings;
+    }
+  } else if (gl.size() >= 2) {        // only gluons: one closed loop ordered in rapidity
+    std::vector<int> g = gl;
+    std::sort(g.begin(), g.end(), [&](int x, int y) { return rap(sh[x]) < rap(sh[y]); });
+    int first = ++tag, t = first;
+    for (size_t k = 0; k < g.size(); ++k) {
+      sh[g[k]].acol(t);
+      t = (k + 1 < g.size()) ? ++tag : first;
+      sh[g[k]].col(t);
+    }
+    ++totals_.neg_strings;
+  } else {
+    untagged += int(gl.size());
+  }
+  return untagged;
 }
 
 // scale the negative hadron energies/momenta such that the energy is
 // conserved when subtracting negative hadrons from the positive ones
-void HybridHadronization::scale_kinematics_negative_hadrons(
+double HybridHadronization::scale_kinematics_negative_hadrons(
     hadron_collection& HH_hadrons, double shower_energy,
-    double positive_hadrons_energy) {
+    double positive_hadrons_energy, bool apply) {
   double negative_hadrons_energy_initial = 0;
   for (int i = 0; i < HH_hadrons.num(); i++) {
     negative_hadrons_energy_initial += HH_hadrons[i].e();
@@ -1292,11 +1938,19 @@ void HybridHadronization::scale_kinematics_negative_hadrons(
 
   double e_scaling_factor = (positive_hadrons_energy - shower_energy) /
                             negative_hadrons_energy_initial;
+  if (!std::isfinite(e_scaling_factor)) {  // no negative energy: no factor,
+                                           // hadrons left as they are
+    JSDEBUG << "e_scaling_factor not finite, negative hadrons' energy "
+            << negative_hadrons_energy_initial << " GeV";
+    return e_scaling_factor;
+  }
   if (e_scaling_factor < 0.) {
     JSDEBUG << "e_scaling_factor negative, hadron energy below parton energy: "
             << positive_hadrons_energy - shower_energy << "GeV";
-    return;
+    return e_scaling_factor;
   }
+  if (!apply)  // <scale_negative_hadrons>0: the factor is only reported
+    return e_scaling_factor;
 
   for (int i = 0; i < HH_hadrons.num(); i++) {
     double new_energy = HH_hadrons[i].e() * e_scaling_factor;
@@ -1319,6 +1973,152 @@ void HybridHadronization::scale_kinematics_negative_hadrons(
       HH_hadrons[i].pz(0.0);
     }
   }
+  return e_scaling_factor;
+}
+
+// <debug_string_pt>: the hadron, its primary hadron (above the decays), and
+// the input partons of its string: type q (from the parton list: shower
+// partons in the positive pass, holes in the negative one), t (thermal), f
+// (fake), x (not an input parton), with pid, pT, eta, phi
+void HybridHadronization::DebugStringHadron(Pythia8::Event& event, int h,
+                                            const std::vector<int>& mothers) {
+  int prim = h;
+  while (event[prim].mother1() > 0 && std::abs(event[prim].status()) >= 91 &&
+         std::abs(event[prim].status()) <= 99)
+    prim = event[prim].mother1();
+  Pythia8::Vec4 sys(0., 0., 0., 0.);
+  int nq = 0, nth = 0, nfake = 0, nother = 0;
+  double maxpt = 0.;
+  std::ostringstream ps;
+  for (int m : mothers) {
+    if (m <= 0 || m >= event.size())
+      continue;
+    char type = 'x';
+    if (m <= HH_pyremn.num()) {
+      HHparton& q = HH_pyremn[m - 1];
+      if (q.is_fakeparton()) {
+        type = 'f';
+        ++nfake;
+      } else if (q.is_thermal()) {
+        type = 't';
+        ++nth;
+      } else {
+        type = 'q';
+        ++nq;
+      }
+    } else {
+      ++nother;
+    }
+    sys += event[m].p();
+    maxpt = std::max(maxpt, event[m].pT());
+    ps << " " << type << ":" << event[m].id() << ":" << event[m].pT() << ":"
+       << event[m].eta() << ":" << event[m].phi();
+  }
+  // the primary hadron's colour singlet, traced by colour among the input
+  // partons from its first mother (a copy is mapped to its original first)
+  auto to_input = [&](int i) {
+    int guard = 0;
+    while (i > 0 && event[i].mother1() > 0 &&
+           (std::abs(event[i].status()) >= 71 &&
+            std::abs(event[i].status()) <= 79) &&
+           guard++ < 50)
+      i = event[i].mother1();
+    return i;
+  };
+  std::vector<int> chain;
+  Pythia8::Vec4 csum(0., 0., 0., 0.);
+  const int a0 = event[prim].mother1();
+  if (a0 > 0 && std::abs(event[prim].status()) >= 81 &&
+      std::abs(event[prim].status()) <= 89) {
+    int cur = to_input(a0);
+    const bool forward = event[cur].col() != 0;  // follow colour, else anti
+    std::vector<char> seen(event.size(), 0);
+    while (cur > 0 && !seen[cur] && chain.size() < 500) {
+      seen[cur] = 1;
+      chain.push_back(cur);
+      csum += event[cur].p();
+      const int tag = forward ? event[cur].col() : event[cur].acol();
+      if (tag == 0)
+        break;
+      int next = 0;
+      for (int j = 1; j < event.size(); ++j) {
+        if (j == cur || std::abs(event[j].status()) >= 71)
+          continue;  // input partons only (hadronized: negative status)
+        if (event[j].isFinal() || std::abs(event[j].status()) >= 81)
+          continue;
+        if ((forward ? event[j].acol() : event[j].col()) == tag) {
+          next = j;
+          break;
+        }
+      }
+      cur = next;
+    }
+  }
+  // the hadrons made from the same string (primaries with the same mothers)
+  int nsib = 0;
+  double esib = 0.;
+  for (int j = 1; j < event.size(); ++j) {
+    const int s = std::abs(event[j].status());
+    if (s >= 81 && s <= 89 && event[j].mother1() == event[prim].mother1() &&
+        event[j].mother2() == event[prim].mother2()) {
+      ++nsib;
+      esib += event[j].e();
+    }
+  }
+  // the entries of the primary's mother range (Pythia's copies) with their
+  // originals, and the hadrons made from the same string
+  if (in_negative_pass_) {
+    auto entry = [&](int i) {
+      std::ostringstream o;
+      o << i << "[st " << event[i].status() << " id " << event[i].id()
+        << " E " << event[i].e() << " p " << event[i].px() << ","
+        << event[i].py() << "," << event[i].pz() << " m " << event[i].m()
+        << " mo " << event[i].mother1() << "," << event[i].mother2()
+        << " col " << event[i].col() << "," << event[i].acol() << "]";
+      return o.str();
+    };
+    std::ostringstream o;
+    for (int i = event[prim].mother1();
+         i > 0 && i <= std::max(event[prim].mother1(), event[prim].mother2());
+         ++i) {
+      o << " copy " << entry(i);
+      int k = i, guard = 0;
+      while (event[k].mother1() > 0 && guard++ < 10 &&
+             std::abs(event[k].status()) >= 71 &&
+             std::abs(event[k].status()) <= 79) {
+        k = event[k].mother1();
+        o << " <- " << entry(k);
+      }
+    }
+    for (int j = 1; j < event.size(); ++j) {
+      const int s = std::abs(event[j].status());
+      if (s >= 81 && s <= 89 && event[j].mother1() == event[prim].mother1() &&
+          event[j].mother2() == event[prim].mother2())
+        o << " hadron " << entry(j);
+    }
+    JSINFO << "HybridStringDump event " << totals_.events << " sample "
+           << sample_ << " hadron_pt " << event[h].pT() << o.str();
+  }
+  JSINFO << "HybridStringChain pass " << (in_negative_pass_ ? "neg" : "pos")
+         << " event " << totals_.events << " sample " << sample_ << " hadron_pt "
+         << event[h].pT() << " primary_status " << event[prim].status()
+         << " chain_n " << chain.size() << " chain_e " << csum.e()
+         << " chain_pt " << csum.pT() << " chain_m " << csum.mCalc()
+         << " string_hadrons " << nsib << " string_hadrons_e " << esib
+         << " primary_mothers " << event[prim].mother1() << " "
+         << event[prim].mother2() << " chain_first_last "
+         << (chain.empty() ? 0 : chain.front()) << " "
+         << (chain.empty() ? 0 : chain.back());
+  JSINFO << "HybridStringDebug pass " << (in_negative_pass_ ? "neg" : "pos")
+         << " event " << totals_.events << " sample " << sample_ << " hadron "
+         << event[h].id() << " pt " << event[h].pT() << " eta "
+         << event[h].eta() << " phi " << event[h].phi() << " status "
+         << event[h].status() << " primary " << event[prim].id() << " "
+         << event[prim].status() << " " << event[prim].pT() << " n "
+         << mothers.size() << " q " << nq << " t " << nth << " f " << nfake
+         << " x " << nother << " sys_pt " << sys.pT() << " sys_m "
+         << sys.mCalc() << " sys_e " << sys.e() << " max_parton_pt " << maxpt
+         << " partons" << ps.str();
 }
 
 void HybridHadronization::convert_color_tags_to_int_type(
@@ -1665,6 +2465,42 @@ void HybridHadronization::stringform() {
       prev_pos = HH_showerptns[i].pos_str();
     }
   }
+}
+
+// recomb()'s distance cut with thermal partons, as a necessary condition that
+// depends on q1 and the thermal parton alone. recomb() propagates partons on
+// straight lines (velocity p/E) to a common time T and cuts at
+// dist2 > dist2cut: for a pair (q1, thermal q2) T = max(t1, t2); for a
+// triplet (q1, q2, thermal q3) T is the latest of t1, t2, t3, or t3 when
+// times are equal. So a thermal parton can only pass if the two lines come
+// within the cut at some T in [max(t1, t_th), t_hi] (t_hi: the latest time of
+// all partons) or at T = t_th. The ones that cannot are skipped before the
+// q2 / q3 loops; they would only have been 'continue'd, so the result (order
+// of the candidates, random numbers, hadrons) is the same. A small margin
+// keeps rounding from dropping a parton the exact cut would take.
+bool HybridHadronization::reco_may_pass(HHparton& a, HHparton& b, double t_hi,
+                                        double cut2) {
+  const FourVector pa = a.P(), xa = a.pos(), pb = b.P(), xb = b.pos();
+  const double vax = pa.x() / pa.t(), vay = pa.y() / pa.t(), vaz = pa.z() / pa.t();
+  const double vbx = pb.x() / pb.t(), vby = pb.y() / pb.t(), vbz = pb.z() / pb.t();
+  // b(T) - a(T) = A + B T
+  const double Ax = (xb.x() - vbx * xb.t()) - (xa.x() - vax * xa.t());
+  const double Ay = (xb.y() - vby * xb.t()) - (xa.y() - vay * xa.t());
+  const double Az = (xb.z() - vbz * xb.t()) - (xa.z() - vaz * xa.t());
+  const double Bx = vbx - vax, By = vby - vay, Bz = vbz - vaz;
+  auto d2 = [&](double T) {
+    const double dx = Ax + Bx * T, dy = Ay + By * T, dz = Az + Bz * T;
+    return dx * dx + dy * dy + dz * dz;
+  };
+  const double lim = cut2 * (1. + 1e-6) + 1e-6;
+  if (d2(xb.t()) <= lim)
+    return true;
+  const double lo = std::max(xa.t(), xb.t()), hi = std::max(t_hi, lo);
+  const double BB = Bx * Bx + By * By + Bz * Bz;
+  double T = lo;
+  if (BB > 0.)
+    T = std::min(std::max(-(Ax * Bx + Ay * By + Az * Bz) / BB, lo), hi);
+  return d2(T) <= lim || d2(lo) <= lim || d2(hi) <= lim;
 }
 
 void HybridHadronization::recomb() {
@@ -2175,6 +3011,18 @@ void HybridHadronization::recomb() {
   parton_collection considering;
   int element[3];
 
+  // <reco_prefilter> 1: the q2 / q3 loops visit only the shower quarks and the
+  // thermal quarks that can pass the distance cut with q1 (reco_may_pass), in
+  // the same (perm2) order; 0: every position, as before. Same result.
+  const int n_all = showerquarks.num() + HH_thermal.num();
+  double t_hi = -std::numeric_limits<double>::max();
+  for (int i = 0; i < showerquarks.num(); ++i)
+    t_hi = std::max(t_hi, showerquarks[i].x_t());
+  for (int i = 0; i < HH_thermal.num(); ++i)
+    t_hi = std::max(t_hi, HH_thermal[i].x_t());
+  std::vector<int> cand;
+  cand.reserve(n_all);
+
   for (int q1 = 0; q1 < showerquarks.num(); ++q1) {
     // accessing first considered quark
     // set q1 variables here
@@ -2209,7 +3057,18 @@ void HybridHadronization::recomb() {
     considering.add(showerquarks[element[0]]);
     showerquarks[element[0]].status(-991);
 
-    for (int q2 = 0; q2 < showerquarks.num() + HH_thermal.num(); ++q2) {
+    cand.clear();
+    for (int q = 0; q < n_all; ++q) {
+      if (!reco_prefilter_ || perm2[q] > 0 ||
+          (th_recofactor >= 0.001 &&
+           reco_may_pass(considering[0], HH_thermal[-(perm2[q] + 1)], t_hi,
+                         dist2cut))) {
+        cand.push_back(q);
+      }
+    }
+
+    for (size_t c2 = 0; c2 < cand.size(); ++c2) {
+      const int q2 = cand[c2];
       // set q2 variables here - if we can form a meson, then skip q3 loop
       // also skip q3 loop if q2 is at last quark
 
@@ -2310,8 +3169,8 @@ void HybridHadronization::recomb() {
       if ((considering[0].id() * considering[1].id() > 0) &&
           (q2 < showerquarks.num() + HH_thermal.num() - 1) &&
           (maxB_level > -1)) {
-        for (int q3 = q2 + 1; q3 < showerquarks.num() + HH_thermal.num();
-             ++q3) {
+        for (size_t c3 = c2 + 1; c3 < cand.size(); ++c3) {
+          const int q3 = cand[c3];
           double recofactor3 = 2. / 27.;
 
           // removing all but the first two entries in the considering
@@ -8235,6 +9094,29 @@ void HybridHadronization::stringprep(parton_collection& SP_remnants,
 
   // force recombine baryons in Recombearly1
   for (int irb = 0; irb < Recombearly1.size(); irb++) {
+    if (junction_baryon_mmax_ > 0. && Recombearly1.at(irb).size() == 3) {
+      double e = 0., px = 0., py = 0., pz = 0.;
+      for (int k = 0; k < 3; ++k) {
+        e += Recombearly1.at(irb)[k].e();
+        px += Recombearly1.at(irb)[k].px();
+        py += Recombearly1.at(irb)[k].py();
+        pz += Recombearly1.at(irb)[k].pz();
+      }
+      const double m = std::sqrt(std::max(0., e * e - px * px - py * py - pz * pz));
+      if (m > junction_baryon_mmax_) {  // <junction_baryon_mmax>: a Y-shaped string with one-quark legs
+        vector<vector<HHparton>> legs;
+        for (int k = 0; k < 3; ++k)
+          legs.push_back(vector<HHparton>(1, Recombearly1.at(irb)[k]));
+        Singlejunction1.push_back(legs);
+        ++totals_.junction_strings;
+        if (debug_bookkeeping_)
+          JSINFO << "HybridJunctionString pass " << (in_negative_pass_ ? "neg" : "pos") << " event "
+                 << totals_.events - sample_ << " sample " << sample_ << " m " << m << " p " << e << " " << px
+                 << " " << py << " " << pz;
+        continue;
+      }
+    }
+    ++totals_.junction_baryons;
     double hbac2 = hbarc * hbarc;
 
     FourVector Pbaryon;
@@ -8372,6 +9254,15 @@ void HybridHadronization::stringprep(parton_collection& SP_remnants,
     set_baryon_id(tempobject, formedhadron);
 
     formedhadron.is_shth(thermal_parton_junction[irb]);
+    if (debug_bookkeeping_) {
+      int nth = 0;
+      for (int k = 0; k < 3; ++k) nth += Recombearly1.at(irb)[k].is_thermal() ? 1 : 0;
+      JSINFO << "HybridJunctionBaryon pass " << (in_negative_pass_ ? "neg" : "pos") << " event "
+             << totals_.events - sample_ << " sample " << sample_ << " n " << Recombearly1.at(irb).size()
+             << " thermal " << nth << " shth " << thermal_parton_junction[irb] << " id " << formedhadron.id()
+             << " m " << formedhadron.mass() << " p " << Pbaryon.t() << " " << Pbaryon.x() << " "
+             << Pbaryon.y() << " " << Pbaryon.z();
+    }
 
     // need to add the hadron to the collection
     HH_hadrons.add(formedhadron);
@@ -9581,6 +10472,9 @@ void HybridHadronization::set_spacetime_for_pythia_hadrons(
       // sorting and removing duplicate entries
       std::sort(mothers.begin(), mothers.end());
       mothers.erase(std::unique(mothers.begin(), mothers.end()), mothers.end());
+      if (debug_string_pt_ > 0. && event[hadron_idx].pT() > debug_string_pt_ &&
+          std::abs(event[hadron_idx].eta()) < 1.)
+        DebugStringHadron(event, hadron_idx, mothers);
 
       // first, using mothers to determine if this hadron was formed via
       // recombination, or by string fragmentation

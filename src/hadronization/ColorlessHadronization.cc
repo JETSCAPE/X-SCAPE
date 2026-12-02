@@ -122,6 +122,16 @@ void ColorlessHadronization::InitTask() {
 
   Lambda_QCD = GetXMLElementDouble({"Eloss", "lambdaQCD"});
 
+  {
+    const std::string cps =
+        GetXMLElementText({"JetHadronization", "close_pair_shift"}, false);
+    close_pair_shift_ =
+        cps.find_first_not_of(" \t\n\r") == std::string::npos ||
+        std::stoi(cps) != 0;
+    JSINFO << "ColorlessHadronization: close-pair shift "
+           << (close_pair_shift_ ? "on" : "off (<close_pair_shift>0)");
+  }
+
   reseed_per_event_ =
       GetXMLElementInt({"JetHadronization", "reseed_per_event"}, false) == 1;
   if (reseed_per_event_) {
@@ -140,6 +150,31 @@ void ColorlessHadronization::WriteTask(weak_ptr<JetScapeWriter> w) {
   if (!f)
     return;
   f->WriteComment("Hadronization Module : " + GetId());
+}
+
+// The seed of extra sample k from sample 0's (n_frag > 1): no draw from the
+// module's generator, so the later events' seeds stay as without samples.
+static unsigned int SampleSeed(unsigned int seed0, int k) {
+  return seed0 * 2654435761u + 40503u * static_cast<unsigned int>(k) + 1u;
+}
+
+void ColorlessHadronization::BeginSample(int k) {
+  if (k <= 0)
+    return;
+  if (!in_extra_samples_) {
+    in_extra_samples_ = true;
+    sample0_seed_ = last_seed_;
+  }
+  if (reseed_per_event_ && sample0_seed_ != 0)
+    SetNextRandomSeed(SampleSeed(sample0_seed_, k));
+}
+
+void ColorlessHadronization::EndSamples() {
+  if (!in_extra_samples_)
+    return;
+  in_extra_samples_ = false;
+  has_next_seed_ = false;
+  last_seed_ = sample0_seed_;
 }
 
 void ColorlessHadronization::Reseed(unsigned int seed) {
@@ -424,9 +459,11 @@ void ColorlessHadronization::DoHadronization(
     // Making collinear partons not collinear
     //
     // Could have dangerous effects, yet to be tested....
+    // (<close_pair_shift>0</close_pair_shift> skips it)
     //
 
-    for (unsigned int ipart = 0; ipart < pIn.size(); ++ipart) {
+    for (unsigned int ipart = 0; close_pair_shift_ && ipart < pIn.size();
+         ++ipart) {
       double px = pIn[ipart]->px();
       double py = pIn[ipart]->py();
       double pz = pIn[ipart]->pz();

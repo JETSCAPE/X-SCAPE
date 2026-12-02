@@ -106,6 +106,12 @@ void MCGlauberWrapper::InitTask() {
       (GetXMLElementDouble({"IS", "MCGlauber", "shadowing_factor"}));
   mc_gen_->set_parameter("shadowing_factor", para_temp_double);
 
+  // 1 (default): the hard pair's string veto of 3dMCGlauber 09e0a7e (a jet-triggered p+p event
+  // can come without a string); 0: the behaviour before it (JETSCAPE's small-systems paper)
+  para_temp_int =
+      (GetXMLElementInt({"IS", "MCGlauber", "hard_pair_string_veto"}));
+  mc_gen_->set_parameter("hard_pair_string_veto", para_temp_int);
+
   para_temp_int = (GetXMLElementInt({"IS", "MCGlauber", "baryon_junctions"}));
   mc_gen_->set_parameter("baryon_junctions", para_temp_int);
 

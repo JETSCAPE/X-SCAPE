@@ -26,6 +26,9 @@
 #include <vector>
 #include <random>
 
+// <JetHadronization><n_frag>: GetExtraHadronSamples(), BeginSample/EndSamples
+#define HADRONIZATION_HAS_SAMPLES 1
+
 namespace Jetscape {
 
 /**
@@ -193,7 +196,44 @@ class Hadronization : public JetScapeModuleBase,
    */
   void DeleteRealHadrons();
 
+  /**
+   * @brief <JetHadronization><n_frag> N (default 1): the event's partons are
+   * hadronized N times (fragmentation oversamples). Sample 0 is the event's
+   * hadron list as without samples (GetHadrons); samples 1 ... N-1, each from
+   * a fresh copy of the same partons, are kept here until ClearTask.
+   */
+  int GetNumberOfSamples() const { return n_frag_; }
+
+  /** The event's samples 1 ... N-1 (empty with N = 1); sample 0 is
+   * GetHadrons(). An extra sample whose hadronization threw is empty. */
+  const vector<vector<shared_ptr<Hadron>>> &GetExtraHadronSamples() const {
+    return extra_hadrons_;
+  }
+
+  /** Extra samples of the run whose hadronization threw (left empty). */
+  long GetFailedSamples() const { return failed_samples_; }
+
+  /**
+   * @brief Hooks for a hadronization module, called by the Hadronization task
+   * when <n_frag> > 1: BeginSample(k) before sample k of the event (k = 0
+   * first; nothing to do there for a module that behaves as without samples),
+   * EndSamples() after the last one. A module keeps its per-event records
+   * (seed, input, audit) of sample 0 and lets the extra samples differ, e.g.
+   * by drawing new seeds.
+   */
+  virtual void BeginSample(int k) {}
+  virtual void EndSamples() {}
+
  private:
+  /// <JetHadronization><n_frag> (read by the Hadronization task in InitTask).
+  int n_frag_ = 1;
+
+  /// The event's extra samples 1 ... N-1.
+  vector<vector<shared_ptr<Hadron>>> extra_hadrons_;
+
+  /// Extra samples that threw.
+  long failed_samples_ = 0;
+
   /// Input partons.
   vector<vector<shared_ptr<Parton>>> inPartons;
 
