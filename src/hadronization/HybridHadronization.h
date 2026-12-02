@@ -93,6 +93,8 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // <neg_string_mmin>: a negative quark takes the antiquark nearest in rapidity among those giving a string of at
   // least this invariant mass [GeV] (the nearest one if none does)
   double neg_string_mmin_ = 1.0;
+  // the hydro's start time (FluidDynamics::GetHydroStartTime, per event); 0: unknown, no lookup is skipped
+  double hydro_tau0_ = 0.;
   // the run's totals, printed by FinishTask
   struct HybridTotals {
     long events = 0, failed = 0, failed_neg = 0, retries = 0, fakes = 0,
@@ -110,7 +112,10 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
          // passes whose partons are all colour singlets (e.g. one photon after
          // deposition): no strings, no recombination, the singlets go out as
          // they are (positive, negative pass)
-         singlets_only_pos = 0, singlets_only_neg = 0;
+         singlets_only_pos = 0, singlets_only_neg = 0,
+         // partons handed over before the hydro's start (tau < tau0 on their line; positive, negative pass),
+         // and of them those that then met fluid above Tc and were propagated to the surface (bug item 16)
+         before_start_pos = 0, before_start_neg = 0, before_start_moved_pos = 0, before_start_moved_neg = 0;
     double liquefier_skipped_e = 0.;
     // the negative hadrons' energy factor, over all negative passes (every
     // sample): passes with a factor, without (factor < 0: left as they are),
@@ -603,6 +608,9 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   parton_collection HH_recomb_extrapartons;
   parton_collection HH_showerptns, HH_remnants, HH_pyremn;
   hadron_collection HH_hadrons, HH_pythia_hadrons, Initial_hadrons;
+
+  // the time a parton moves on its straight line to the hadronization surface in a hydro (bug item 16)
+  double TimeToSurface(HHparton& p, const double vel[3], long& n_before, long& n_moved);
 
   // function to form strings out of original shower
   void stringform();

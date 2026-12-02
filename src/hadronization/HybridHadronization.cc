@@ -773,9 +773,6 @@ void HybridHadronization::DoHadronization(
   HH_shower.clear();
   parton_collection neg_ptns;
 
-  // pointer to get hydro temperature info
-  std::unique_ptr<FluidCellInfo> check_fluid_info_ptr;
-
   bool boost_invariant = true;
   bool Cartesian_hydro = false;  // not properly initialized by all hydro
                                  // modules at the moment, don't use it
@@ -783,6 +780,8 @@ void HybridHadronization::DoHadronization(
     std::shared_ptr<FluidDynamics> hydro_ptr =
         JetScapeSignalManager::Instance()->GetHydroPointer().lock();
     const EvolutionHistory& bulk_info = hydro_ptr->get_bulk_info();
+    hydro_tau0_ = 0.;
+    hydro_ptr->GetHydroStartTime(hydro_tau0_);  // bug item 16: no lookup before it ends the propagation
 
     boost_invariant = bulk_info.is_boost_invariant();
     Cartesian_hydro = bulk_info.is_Cartesian();
@@ -1122,20 +1121,7 @@ void HybridHadronization::DoHadronization(
     if (inbrick && HH_shower[i_sh].x_t() < brickL) {
       t_dif = brickL - HH_shower[i_sh].x_t();
     } else if (inhydro) {
-      int i = 0;
-      double temp = 999999.;
-      while (temp > hydro_Tc) {
-        double tnow = HH_shower[i_sh].x_t() + delta_t * double(i);
-        double xnow = HH_shower[i_sh].x() + vel[0] * delta_t * double(i);
-        double ynow = HH_shower[i_sh].y() + vel[1] * delta_t * double(i);
-        double znow = HH_shower[i_sh].z() + vel[2] * delta_t * double(i);
-        GetHydroCellSignal(tnow, xnow, ynow, znow, check_fluid_info_ptr);
-        temp = check_fluid_info_ptr->temperature;
-        if (temp <= hydro_Tc) {
-          t_dif = delta_t * double(i);
-        }
-        ++i;
-      }
+      t_dif = TimeToSurface(HH_shower[i_sh], vel, totals_.before_start_pos, totals_.before_start_moved_pos);
     }
     double max_t_dif = std::max(t_dif, part_prop);
     HH_shower[i_sh].x(HH_shower[i_sh].x() + vel[0] * max_t_dif);
@@ -1156,20 +1142,7 @@ void HybridHadronization::DoHadronization(
     if (inbrick && neg_ptns[i_sh].x_t() < brickL) {
       t_dif = brickL - neg_ptns[i_sh].x_t();
     } else if (inhydro) {
-      int i = 0;
-      double temp = 999999.;
-      while (temp > hydro_Tc) {
-        double tnow = neg_ptns[i_sh].x_t() + delta_t * double(i);
-        double xnow = neg_ptns[i_sh].x() + vel[0] * delta_t * double(i);
-        double ynow = neg_ptns[i_sh].y() + vel[1] * delta_t * double(i);
-        double znow = neg_ptns[i_sh].z() + vel[2] * delta_t * double(i);
-        GetHydroCellSignal(tnow, xnow, ynow, znow, check_fluid_info_ptr);
-        temp = check_fluid_info_ptr->temperature;
-        if (temp <= hydro_Tc) {
-          t_dif = delta_t * double(i);
-        }
-        ++i;
-      }
+      t_dif = TimeToSurface(neg_ptns[i_sh], vel, totals_.before_start_neg, totals_.before_start_moved_neg);
     }
     double max_t_dif = std::max(t_dif, part_prop);
     neg_ptns[i_sh].x(neg_ptns[i_sh].x() + vel[0] * max_t_dif);
@@ -1641,6 +1614,53 @@ vector<shared_ptr<Parton>> HybridHadronization::BeamRemnants() {
   return out;
 }
 
+// The time a parton moves on its straight line (velocity vel) to Hybrid's hadronization surface in a hydro: steps
+// of <Eloss><deltaT> until the cell temperature is at or below Tc. A parton not above Tc at its first lookup is
+// outside the fluid and stays where it is (time 0), as in vacuum.
+// Bug item 16: the hydro has no cells before its start time tau0, and a lookup there gives T = 0. The original loop
+// read that as "outside the fluid" at the first step, so a parton handed over before the hydro's start (in A+A with
+// initial-state radiation, e.g. soft partons that never interacted) was never moved, even when its line crosses
+// fluid above Tc. Steps before the start (tau = sqrt(t^2 - z^2) < tau0 on the line) are now skipped without a
+// lookup; from the first step at tau >= tau0 the rule above holds. Partons at tau >= tau0 when handed over are
+// treated exactly as before. A line that does not reach tau0 within kMaxSteps steps (along the beam) stays put.
+double HybridHadronization::TimeToSurface(HHparton& p, const double vel[3], long& n_before, long& n_moved) {
+  constexpr int kMaxSteps = 100000;
+  int i = 0;
+  if (hydro_tau0_ > 0.) {
+    const double tau02 = hydro_tau0_ * hydro_tau0_;
+    auto tau2 = [&](int k) {
+      const double t = p.x_t() + delta_t * double(k), z = p.z() + vel[2] * delta_t * double(k);
+      return t * t - z * z;
+    };
+    if (tau2(0) < tau02) {
+      ++n_before;
+      while (tau2(i) < tau02) {
+        if (++i >= kMaxSteps)
+          return 0.;
+      }
+    }
+  }
+  const int i0 = i;
+  std::unique_ptr<FluidCellInfo> check_fluid_info_ptr;
+  double t_dif = 0.;
+  double temp = 999999.;
+  while (temp > hydro_Tc) {
+    double tnow = p.x_t() + delta_t * double(i);
+    double xnow = p.x() + vel[0] * delta_t * double(i);
+    double ynow = p.y() + vel[1] * delta_t * double(i);
+    double znow = p.z() + vel[2] * delta_t * double(i);
+    GetHydroCellSignal(tnow, xnow, ynow, znow, check_fluid_info_ptr);
+    temp = check_fluid_info_ptr->temperature;
+    if (temp <= hydro_Tc) {
+      t_dif = i > i0 ? delta_t * double(i) : 0.;  // not above Tc at its first lookup: never in the fluid
+    }
+    ++i;
+  }
+  if (i0 > 0 && t_dif > 0.)
+    ++n_moved;
+  return t_dif;
+}
+
 void HybridHadronization::BeginSample(int k) {
   sample_ = k;
   if (k > 0 && !in_extra_samples_) {
@@ -1717,6 +1737,11 @@ void HybridHadronization::FinishTask() {
     JSINFO << "HybridHadronization:   passes with colour singlets only (all samples): positive "
            << t.singlets_only_pos << ", negative " << t.singlets_only_neg
            << " (no strings, no recombination; the singlets go out as they are)";
+  if (t.before_start_pos || t.before_start_neg)
+    JSINFO << "HybridHadronization:   partons handed over before the hydro's start (tau0 " << hydro_tau0_
+           << " fm/c): positive " << t.before_start_pos << " (" << t.before_start_moved_pos
+           << " then propagated through fluid above Tc), negative " << t.before_start_neg << " ("
+           << t.before_start_moved_neg << ")";
   JSINFO << "HybridHadronization:   junctions with all three legs shared (all samples): " << t.junction_baryons
          << " made one baryon, " << t.junction_strings << " a Y-shaped string (<junction_baryon_mmax> "
          << junction_baryon_mmax_ << " GeV)";
