@@ -912,8 +912,10 @@
        <thermal_recofactor>1.0</thermal_recofactor>
        <!--switch for recombination biased by the time of the partons-->
        <recobias_t>0</recobias_t>
-       <!--hybrid: Tc of the thermal partons when the hydro hands over no surface of its own (SurfaceFinder on the stored evolution); with the hydro's surface (MUSIC: surface_in_memory 1, freeze_out_surface 1, skip_surface 0) its freeze-out temperature is Tc-->
+       <!--hybrid: Tc of the thermal partons and of the propagation to the hadronization surface when SurfaceFinder makes the surface (surface_from_hydro 0, or a hydro that hands over no surface of its own); with the hydro's surface its freeze-out temperature is Tc-->
        <hydro_Tc>0.16</hydro_Tc>
+       <!-- hybrid only: where the thermal partons are sampled and where the propagation of the partons ends. 1 = the hydro's own freeze-out surface if it hands one over (MUSIC: surface_in_memory 1, freeze_out_surface 1, skip_surface 0), with the hydro's freeze-out temperature as Tc for both (else as 0); 0 = SurfaceFinder on the stored evolution at <hydro_Tc>, the original design (on a 3+1D MUSIC evolution about 20 times slower per hydro event). Default 1, original 0. A design choice, not a bug fix (question 8 for the authors) -->
+       <surface_from_hydro>1</surface_from_hydro>
        <eta_max_boost_inv>2.0</eta_max_boost_inv> <!--only relevant for boost invariant hydro, max eta for thermal parton sampler-->
        <!--free-straming propagation of hadrons after hadronization-->
        <had_postprop>0.0</had_postprop>

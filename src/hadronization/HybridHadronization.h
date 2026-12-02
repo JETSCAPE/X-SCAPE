@@ -89,6 +89,10 @@ class HybridHadronization : public HadronizationModule<HybridHadronization> {
   // <thermal_surface_tau>1: the surface element times tau (MUSIC's d3sigma_mu carry no tau, iSS multiplies it in);
   // 0: without it (mid-rapidity cells, at large tau, get too few partons).
   bool thermal_lab_flow_ = true;
+  // <surface_from_hydro>1: thermal partons from the hydro's own freeze-out surface if it hands one over, with the
+  // hydro's freeze-out temperature as Tc (sampling and propagation); 0: SurfaceFinder on the stored evolution at
+  // <hydro_Tc> (the original design)
+  bool surface_from_hydro_ = true;
   bool thermal_surface_tau_ = true;
   // <neg_string_mmin>: a negative quark takes the antiquark nearest in rapidity among those giving a string of at
   // least this invariant mass [GeV] (the nearest one if none does)

@@ -295,6 +295,17 @@ void HybridHadronization::InitTask() {
     thermal_lab_flow_ =
         tlf == nullptr ||
         GetXMLElementInt({"JetHadronization", "thermal_lab_flow"}, false) == 1;
+    tinyxml2::XMLElement* sfh =
+        GetXMLElement({"JetHadronization", "surface_from_hydro"}, false);
+    surface_from_hydro_ =
+        sfh == nullptr ||
+        GetXMLElementInt({"JetHadronization", "surface_from_hydro"}, false) == 1;
+    JSINFO << "HybridHadronization: hadronization surface: "
+           << (surface_from_hydro_
+                   ? "the hydro's own freeze-out surface if it hands one over (Tc from the hydro), else "
+                     "SurfaceFinder at <hydro_Tc>"
+                   : "SurfaceFinder on the stored evolution at <hydro_Tc> " + std::to_string(hydro_Tc) +
+                         " GeV (original)");
     tinyxml2::XMLElement* tst =
         GetXMLElement({"JetHadronization", "thermal_surface_tau"}, false);
     thermal_surface_tau_ =
@@ -952,7 +963,7 @@ void HybridHadronization::DoHadronization(
       // Otherwise SurfaceFinder on the stored evolution at <hydro_Tc>.
       std::shared_ptr<FluidDynamics> hydro_ptr =
           JetScapeSignalManager::Instance()->GetHydroPointer().lock();
-      if (hydro_ptr) {
+      if (hydro_ptr && surface_from_hydro_) {  // <surface_from_hydro>0: SurfaceFinder at <hydro_Tc>
         hydro_ptr->getSurfaceCellVector(surface_cells);
       }
       if (!surface_cells.empty()) {
