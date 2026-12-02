@@ -1196,6 +1196,11 @@ void HybridHadronization::DoHadronization(
         if (HH_thermal[i].is_used()) {
           HH_thermal[i].is_used(false);
           HH_shower.add(HH_thermal[i]);
+          // bug item 2: a thermal parton used in the positive pass's recombination keeps status 1 from it, and the
+          // negative pass only hadronizes partons of status 0, so its hole was dropped and its energy never
+          // subtracted. The hole starts the negative pass like every other one. (The local negative pass resets
+          // the status anyway, in tag_negative_strings.)
+          HH_shower[HH_shower.num() - 1].status(0);
         }
       }
 
