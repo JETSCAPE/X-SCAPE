@@ -110,9 +110,11 @@ partons. In js-contrib's O+O job this is `--matter-only --colour-closure none`.
 
 ## Running it with runJetscape
 
-`config/jetscape_user_OO_ISR_MatterLBT_iColored.xml`: O+O 200 GeV, ISR (PythiaIsrGun +
-iMATTER), MUSIC, Matter (`recoil_on` 1) + LBT with `<colour_tags>1`, iColoredHadronization, final partons and
-hadrons written as ASCII. From the X-SCAPE source directory, in a working directory of its
+`config/jetscape_user_OO_ISR_MatterLBT_iColored.xml`, the **experimental** option (LBT's colour tags and
+the colour closure are not vetted; the default O+O chain with iColored is Matter alone: delete its `<Lbt>`
+block and set Matter's `recoil_on` to 0): O+O 200 GeV, ISR (PythiaIsrGun + iMATTER), MUSIC, Matter
+(`recoil_on` 1) + LBT with `<colour_tags>1`, iColoredHadronization, final partons and hadrons written as
+ASCII. From the X-SCAPE source directory, in a working directory of its
 own (see `README_Launcher.md`):
 
 ```bash

@@ -162,7 +162,8 @@ Pass it an XML file with the settings you would like to run with:
 ```
 
 The small-system chain with initial-state radiation runs from the XML as well (`<Hard><ISR>`),
-for example `config/jetscape_user_OO_ISR_MatterLBT_iColored.xml`. Dedicated executables remain
+for example `config/jetscape_user_OO_ISR_MatterLBT_iColored.xml` (the experimental Matter + LBT option with
+iColored; the default O+O chain with iColored is Matter alone). Dedicated executables remain
 for some X-SCAPE examples:
 
 ```bash
@@ -312,7 +313,7 @@ To use the ISR shower of iMatter, please make sure that the environment variable
 
 After using 3DGlauber support to compile JETSCAPE, one can use `./PythiaIsrTest` (in the build directory) to run iMatter and 3DGlauber which uses the xml user file `config/jetscape_user_iMATTERMCGlauber.xml`. For running 3DGlauber with Hydro (Music) please see [3DGlauber](https://github.com/JETSCAPE/X-SCAPE/wiki/3DGlauber,-MUSIC,-iSS-and-Initial-State-Radiation).
 
-The ISR chain with jet energy loss in the medium (Matter + LBT, LBT's colour tags switched on with `<Eloss><Lbt><colour_tags>1`) and the jets hadronized through their colour flow (`iColoredHadronization`) runs from the XML alone (`<Hard><ISR>`): `config/jetscape_user_OO_ISR_MatterLBT_iColored.xml`. How the colour tags of Matter and LBT and the closure of the colour lines that end in the medium (`<JetHadronization><colour_closure>`) work is in [docs/README_ColourFlow.md](docs/README_ColourFlow.md).
+The ISR chain with jet energy loss in the medium (Matter + LBT, LBT's colour tags switched on with `<Eloss><Lbt><colour_tags>1`) and the jets hadronized through their colour flow (`iColoredHadronization`) runs from the XML alone (`<Hard><ISR>`): `config/jetscape_user_OO_ISR_MatterLBT_iColored.xml`. It is the **experimental** option: LBT's colour tags and iColored's colour closure are not vetted, and the default O+O chain with iColored is Matter alone (no `<Lbt>`, Matter's `recoil_on` 0). How the colour tags of Matter and LBT and the closure of the colour lines that end in the medium (`<JetHadronization><colour_closure>`) work is in [docs/README_ColourFlow.md](docs/README_ColourFlow.md).
 
 ### Electron-Proton Gun
 

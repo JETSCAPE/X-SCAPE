@@ -9,6 +9,14 @@
 <!-- See COPYING for details. -->
 
 <!--
+  EXPERIMENTAL OPTION: iColoredHadronization with Matter + LBT.  It needs LBT's colour tags
+  (<Eloss><Lbt><colour_tags>1, set below) and iColoredHadronization's colour closure
+  (<JetHadronization><colour_closure>), our extension (docs/README_ColourFlow.md), which is not
+  vetted.  The default O+O chain with iColored is Matter alone (no <Lbt>, Matter's recoil_on 0; the
+  default of js-contrib's O+O production since 2026-12-02): to get it from this file, delete the
+  <Lbt> block in <Eloss> and set Matter's recoil_on to 0 (then there are no holes, and the colour
+  closure has nothing to close).
+
   O+O 200 GeV with initial-state radiation and Matter + LBT jet energy loss in one MUSIC
   medium per event, the jets hadronized with iColoredHadronization (Pythia strings through
   the ISR colour flow and the beam remnants).  For runJetscape:
