@@ -1018,6 +1018,11 @@
       <!-- hydro_mode == 1 read in surface file from MUSIC (2+1)D -->
       <!-- hydro_mode == 2 read in surface file from MUSIC (3+1)D -->
       <hydro_mode>1</hydro_mode>
+      <!-- hydro_mode 1 (a boost-invariant, 2+1D surface): the hadrons of a boost-invariant event
+           with y uniform in [y_LB, y_RB], the yield scaled by y_RB - y_LB (|eta| < y_RB is then
+           complete).  hydro_mode 2 emits at each cell's own eta_s and does not use them. -->
+      <y_LB>-5.0</y_LB>
+      <y_RB>5.0</y_RB>
 
       <!-- file path for the default input file  -->
       <iSS_input_file>../external_packages/iSS/iSS_parameters.dat</iSS_input_file>
