@@ -37,6 +37,9 @@ class FreestreamMilneWrapper : public PreequilibriumDynamics {
   //! Streaming + stress tensor on the GPU (<FreestreamMilne><gpu> 1), or null.
   std::unique_ptr<FSTensorBackend> tensor_backend_;
   bool gpu_requested_ = false;
+  // <FreestreamMilne><verbose> 1: freestream-milne's own terminal output and
+  // the per-event lines; 0 (default): quiet
+  bool verbose_ = false;
 
   // Allows the registration of the module so that it is available to be used by
   // the Jetscape framework.

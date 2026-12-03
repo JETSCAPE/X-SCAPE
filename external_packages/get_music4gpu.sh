@@ -68,7 +68,9 @@ folderName="music4gpu"
 # (b5e130a, branch music_2d_gpu) StringSourceGPU: the 3dMCGlauber strings'
 # source filled on the GPU, for <Hydro><MUSIC><string_source_gpu>1 (opt-in;
 # Metal tested, CUDA written)
-commitHash="b5e130af165b5c61e64b975dd9a864528f945c81"
+# (a4fd188) Metal: FreeStreamGPU/StringSourceGPU release their buffers (no ARC;
+# FreeStreamGPU leaked ~10 MB per event)
+commitHash="a4fd188fa3aba1afe11d237c454b9e14f47ecef0"
 
 git clone https://github.com/jhputschke/MUSIC4GPU.git -b music_2d_gpu $folderName
 cd $folderName

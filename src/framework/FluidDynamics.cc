@@ -107,7 +107,9 @@ void FluidDynamics::Init() {
   pre_eq_ptr =
       JetScapeSignalManager::Instance()->GetPreEquilibriumPointer().lock();
   bool needs_pre_eq = true;
-  if (GetId() == "MUSIC") {
+  // MUSIC instances: "MUSIC", or with a suffix in multi-hydro runs ("MUSIC_1",
+  // "MUSIC_2"); every instance reads the first <Hydro><MUSIC> block.
+  if (GetId().find("MUSIC") != std::string::npos) {
     int hydro_profile =
         GetXMLElementDouble({"Hydro", "MUSIC", "InitialProfile"});
     if (hydro_profile != 42) {
@@ -117,7 +119,7 @@ void FluidDynamics::Init() {
     needs_pre_eq = false;
   } else {
     JSWARN << "Unrecognized hydro module id:" << GetId()
-           << "Assuming pre_equilibrium moudle is needed.";
+           << ", assuming a pre-equilibrium module is needed.";
   }
   // If pre-equilibrium module is needed but not attached, warn and exit
   if (needs_pre_eq and !pre_eq_ptr) {

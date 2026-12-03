@@ -19,7 +19,8 @@
 # accelerators (the streaming scales with threads), the spline built once per event, and
 # the tensor back-end hook that X-SCAPE's FreestreamMilneWrapper uses for <gpu>1
 folderName="freestream-milne"
-commitHash="12d84215a03f102733717717a148395a5ba59f28"
+# (2e56ac0) PRINT_SCREEN at run time: quiet unless <FreestreamMilne><verbose> 1
+commitHash="2e56ac0a2ff01d7d50d9f6b5e3816958e1a69ea2"
 
 git clone https://github.com/jhputschke/freestream-milne.git -b music_2d_gpu $folderName
 cd $folderName

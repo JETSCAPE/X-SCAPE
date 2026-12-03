@@ -499,6 +499,9 @@
       <!-- 1: the streaming and the stress tensor of each time step on the GPU (2+1D; Metal or CUDA builds),
            the Landau matching on the CPU.  0: everything on the CPU -->
       <gpu>0</gpu>
+      <!-- 1: freestream-milne's own terminal output (parameters, energies, timings) and the
+           per-event lines; 0: quiet (its errors and warnings are printed anyway) -->
+      <verbose>0</verbose>
 
       <!--Energy dependent free streaming time (Phys.Rev.C 103 (2021) 5, 054904, see Eq. 19)-->
       <!--This overrides the constant free streaming time defined by taus-->

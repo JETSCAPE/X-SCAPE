@@ -92,6 +92,12 @@ void FreestreamMilneWrapper::InitializePreequilibrium() {
   std::string input_file = GetXMLElementText(
       {"Preequilibrium", "FreestreamMilne", "freestream_input_file"});
 
+  // freestream-milne's own terminal output (parameters, energies, timings per
+  // event): only with <verbose> 1.  Its errors and warnings are printed anyway.
+  verbose_ = GetXMLElementInt({"Preequilibrium", "FreestreamMilne", "verbose"},
+                              false) == 1;
+  fs_print_screen() = verbose_ ? 1 : 0;
+
   fsmilne_ptr = new FREESTREAMMILNE();
   struct parameters *params = fsmilne_ptr->configure(input_file.c_str());
 
@@ -173,7 +179,7 @@ void FreestreamMilneWrapper::InitializePreequilibrium() {
 
 void FreestreamMilneWrapper::EvolvePreequilibrium() {
   VERBOSE(8);
-  JSINFO << "Initialize energy density profile in freestream-milne ...";
+  if (verbose_) JSINFO << "Initialize energy density profile in freestream-milne ...";
   // grab initial energy density from vector from initial state module
   std::vector<double> entropy_density =
       ini->GetEntropyDensityDistribution();  // note that this is the energy
@@ -183,11 +189,11 @@ void FreestreamMilneWrapper::EvolvePreequilibrium() {
   std::vector<float> entropy_density_float(entropy_density.begin(),
                                            entropy_density.end());
   fsmilne_ptr->initialize_from_vector(entropy_density_float);
-  JSINFO << " TRENTO event generated and loaded ";
+  if (verbose_) JSINFO << " TRENTO event generated and loaded ";
 
   preequilibrium_status_ = INIT;
   if (preequilibrium_status_ == INIT) {
-    JSINFO << "running freestream-milne ...";
+    if (verbose_) JSINFO << "running freestream-milne ...";
     // evolve the medium via freestreaming
     fsmilne_ptr->run_freestream_milne();
     preequilibrium_status_ = DONE;
