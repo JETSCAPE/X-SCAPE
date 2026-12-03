@@ -840,12 +840,14 @@ void MpiMusic::EvolveHydro() {
       JSINFO << "Number of fluid cells received by JETSCAPE: "
              << bulk_info.get_data_size()
              << (bulk_info.UsesDataVector() ? " (slim copy)" : "");
+      LogEnergyLossStartTime();
     }
   } else if (flag_ensure_MusicWrapper_output) {
     PassHydroEvolutionHistoryToFramework();
     JSINFO << "number of fluid cells received by the JETSCAPE: "
            << bulk_info.get_data_size()
            << (bulk_info.UsesDataVector() ? " (slim copy)" : "");
+    LogEnergyLossStartTime();
   }
 
   if (flag_output_evo_to_file == 1) {
@@ -1159,6 +1161,30 @@ void MpiMusic::SetHydroGridInfo() {
              << " fm/c, the history assumes " << bulk_info.dtau << " fm/c";
     }
   }
+}
+
+// Per event, after the history is stored: where Matter, LBT and AdSCFT start the
+// medium interaction (<Eloss><tStart>, or MUSIC's tau0 with <tStartFromHydro> 1;
+// JetEnergyLoss::EnergyLossStartTime) and where the stored medium they read begins.
+void MpiMusic::LogEnergyLossStartTime() {
+  if (GetXMLElement({"Eloss", "tStart"}, false) == nullptr)
+    return;  // no energy loss configured
+  const double t_xml = GetXMLElementDouble({"Eloss", "tStart"});
+  const bool from_hydro =
+      GetXMLElementInt({"Eloss", "tStartFromHydro"}, false) != 0;
+  const double tau0 = music_hydro_ptr->get_hydro_tau0();
+  const double t_medium = bulk_info.tau_min;
+  const double t = from_hydro ? tau0 : t_xml;
+  std::ostringstream msg;
+  msg << "Energy loss start time = " << t << " fm/c ("
+      << (from_hydro ? "MUSIC's tau0, <Eloss><tStartFromHydro> 1"
+                     : "<Eloss><tStart>")
+      << "); " << GetId() << ": tau0 = " << tau0
+      << " fm/c, stored medium from " << t_medium << " fm/c";
+  if (t < t_medium - 1e-4)
+    msg << "; before " << t_medium
+        << " fm/c the medium lookup is vacuum";
+  JSINFO << msg.str();
 }
 
 void MpiMusic::PassHydroSurfaceToFramework() {

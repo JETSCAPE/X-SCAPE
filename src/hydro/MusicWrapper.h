@@ -380,6 +380,8 @@ class MpiMusic : public FluidDynamics {
 
   void PassPreEqEvolutionHistoryToFramework();
   void PassHydroEvolutionHistoryToFramework();
+  //! per event (JSINFO): the energy loss's start time and where the stored medium begins
+  void LogEnergyLossStartTime();
   void PassHydroSurfaceToFramework();
 
   void add_a_liquefier(std::shared_ptr<LiquefierBase> new_liquefier) {

@@ -370,9 +370,14 @@
     <deltaT>0.1</deltaT>
     <formTime> -0.1</formTime>
     <maxT>20</maxT>
-    <tStart> 0.6 </tStart> <!-- Start time of jet quenching, proper time, fm/c; with a hydro
-                                Matter, LBT and AdSCFT use the hydro's start time instead
-                                (FluidDynamics::GetHydroStartTime; MUSIC: its tau0)   -->
+    <tStart> 0.6 </tStart> <!-- Start time of jet quenching (Matter, LBT, AdSCFT), proper
+                                time, fm/c.  It decides also with a hydro: before it the
+                                medium is not used, and the hydro's stored medium is vacuum
+                                before its first frame (MUSIC prints both per event).  -->
+    <!-- 1: the hydro's start time (FluidDynamics::GetHydroStartTime, MUSIC: its tau0)
+         replaces <tStart>, X-SCAPE's rule up to js-contrib v1.6 (with free streaming in
+         memory it skips the pre-equilibrium medium).  0 (default): <tStart>, as JETSCAPE. -->
+    <tStartFromHydro> 0 </tStartFromHydro>
     <mutex>ON</mutex>
     <!-- Showers of one event in parallel (OpenMP), one per shower-initiating parton
          (with ISR/MPI tens per event).  0: off, serial (the default).  N > 0: N threads;
@@ -405,11 +410,10 @@
       <broadening_on> 0 </broadening_on>
       <brick_med> 0 </brick_med>   <!-- Set brick_med to 1 while using Brick Hydro module-->
       <brick_length> 5.0 </brick_length>
-      <!-- Where <Eloss><tStart> (with a hydro: its start time) cuts the recoil steps and the
-           qhat table along a parton's path. 0: at tStart cosh(y), y the spatial rapidity of
-           the parton's current position, for every point (Matter's original cut).
-           1: at each point's own proper time, tau < tStart; with MUSIC this is where its
-           evolution begins, i.e. the events of tStart 0 with the hydro lookup deciding. -->
+      <!-- Where <Eloss><tStart> (with <tStartFromHydro> 1: the hydro's start time) cuts the
+           recoil steps and the qhat table along a parton's path. 0: at tStart cosh(y), y the
+           spatial rapidity of the parton's current position, for every point (Matter's
+           original cut).  1: at each point's own proper time, tau < tStart. -->
       <tStart_at_point> 0 </tStart_at_point>
       <hydro_Tc> 0.16 </hydro_Tc>
       <!-- Pick a qhat formula -->

@@ -35,6 +35,8 @@
 #include "MakeUniqueHelper.h"
 #include "FluidDynamics.h"
 #include <GTL/dfs.h>
+#include <mutex>
+#include <set>
 
 #ifdef USE_HEPMC
 #include "JetScapeWriterHepMC.h"
@@ -45,6 +47,31 @@
 using namespace std;
 
 namespace Jetscape {
+
+double JetEnergyLoss::ReadEnergyLossStartTime(const std::string &module) {
+  tstart_xml_ = GetXMLElementDouble({"Eloss", "tStart"});
+  tstart_from_hydro_ =
+      GetXMLElementInt({"Eloss", "tStartFromHydro"}, false) != 0;
+  // once per module name: per-shower clones initialise again
+  static std::mutex printed_mutex;
+  static std::set<std::string> printed;
+  std::lock_guard<std::mutex> lock(printed_mutex);
+  if (printed.insert(module).second) {
+    if (tstart_from_hydro_) {
+      JSINFO << BOLDCYAN << module
+             << ": energy loss start time = the hydro's start time "
+                "(<Eloss><tStartFromHydro> 1; MUSIC: its tau0, printed per "
+                "event), not <Eloss><tStart> = "
+             << tstart_xml_ << " fm/c";
+    } else {
+      JSINFO << BOLDCYAN << module
+             << ": energy loss start time = <Eloss><tStart> = " << tstart_xml_
+             << " fm/c (proper time; the hydro's start time does not set it, "
+                "<Eloss><tStartFromHydro> 0)";
+    }
+  }
+  return tstart_xml_;
+}
 
 JetEnergyLoss::JetEnergyLoss() {
   qhat = -99.99;
@@ -91,6 +118,9 @@ JetEnergyLoss::JetEnergyLoss(const JetEnergyLoss &j) {
   deltaT = j.deltaT;
   maxT = j.maxT;
   startT = j.startT;
+  // the start-time rule (ReadEnergyLossStartTime): a clone is not initialised again
+  tstart_xml_ = j.tstart_xml_;
+  tstart_from_hydro_ = j.tstart_from_hydro_;
 
   inP = nullptr;
   pShower = nullptr;

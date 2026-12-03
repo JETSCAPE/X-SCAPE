@@ -113,6 +113,27 @@ class JetEnergyLoss : public JetScapeModuleBase,
 
   sigslot::signal1<double &, multi_threaded_local> GetHydroTau0Signal;
 
+  /** The start of the medium interaction (proper time, fm/c) for this call:
+      <Eloss><tStart>, or with <Eloss><tStartFromHydro> 1 the hydro's start time
+      (FluidDynamics::GetHydroStartTime via GetHydroTau0Signal, MUSIC: its tau0 of
+      the run; X-SCAPE's rule up to js-contrib v1.6). Without a hydro connected
+      it is <Eloss><tStart> either way. Read the settings first with
+      ReadEnergyLossStartTime (in the module's Init). */
+  double EnergyLossStartTime() {
+    double t = tstart_xml_;
+    if (tstart_from_hydro_)
+      GetHydroTau0Signal(t);
+    return t;
+  }
+
+  /** Reads <Eloss><tStart> and <Eloss><tStartFromHydro> (default 0) and prints,
+      once per module name, which of the two starts the medium interaction.
+      @return <Eloss><tStart> */
+  double ReadEnergyLossStartTime(const std::string &module);
+
+  //! <Eloss><tStartFromHydro> 1: the hydro's start time replaces <Eloss><tStart>
+  bool GetTStartFromHydro() const { return tstart_from_hydro_; }
+
   /** For future development. A signal to connect the JetEnergyLoss object to
    * the function UpdateEnergyDeposit() of the FluidDynamics class.
    */
@@ -298,6 +319,10 @@ class JetEnergyLoss : public JetScapeModuleBase,
 
  protected:
   std::weak_ptr<LiquefierBase> liquefier_ptr;
+
+ protected:
+  double tstart_xml_ = 0;           ///< <Eloss><tStart>
+  bool tstart_from_hydro_ = false;  ///< <Eloss><tStartFromHydro>
 
  private:
   bool useShower = false;

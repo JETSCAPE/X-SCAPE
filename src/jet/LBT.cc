@@ -316,7 +316,7 @@ void LBT::InitTask() {
       JSINFO << "LBT: its partons carry the colour flow's tags (<colour_tags> 1, "
                 "experimental; needed by iColored's colour closure)";
   }
-  tStart = GetXMLElementDouble({"Eloss", "tStart"});
+  tStart = ReadEnergyLossStartTime("LBT");
   ModificationFactor = GetXMLElementDouble({"Eloss", "ModificationFactor"});
   ModificationCorr = 1.0;
 
@@ -375,10 +375,9 @@ void LBT::DoEnergyLoss(double deltaT, double time, double Q2,
   // DEBUG:
   // cout<<" ---> "<<pIn.size()<<endl;
 
-  // With a hydro, tStart is the fluid's start time (FluidDynamics::
-  // GetHydroStartTime, MUSIC: its tau0 of the run), not <Eloss><tStart>: the
-  // medium interaction begins where the stored evolution does.
-  GetHydroTau0Signal(tStart);
+  // The medium interaction starts at <Eloss><tStart>, or with
+  // <Eloss><tStartFromHydro> 1 at the hydro's start time (MUSIC: its tau0).
+  tStart = EnergyLossStartTime();
 
   for (int i = 0; i < pIn.size(); i++) {
     // Reject photons and leptons
