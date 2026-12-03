@@ -62,17 +62,13 @@ folderName="music4gpu"
 # (a31f166) Metal: a missing or stale music_kernels.metallib stops the run
 # (exit 1) instead of running the hydro on the CPU unnoticed; MUSIC_FORCE_CPU=1
 # runs on the CPU on purpose. Also docs: Metal validated (README_CUDA Phase 9)
-# (9cd23f3, branch music_2d_gpu) FreeStreamGPU: free streaming's streaming and
-# stress tensor on the GPU (2+1D; Metal tested, CUDA written), for
-# <Preequilibrium><FreestreamMilne><gpu>1
-# (b5e130a, branch music_2d_gpu) StringSourceGPU: the 3dMCGlauber strings'
-# source filled on the GPU, for <Hydro><MUSIC><string_source_gpu>1 (opt-in;
-# Metal tested, CUDA written)
-# (a4fd188) Metal: FreeStreamGPU/StringSourceGPU release their buffers (no ARC;
-# FreeStreamGPU leaked ~10 MB per event)
+# (MUSIC4GPU PR #28) FreeStreamGPU: free streaming's streaming and stress tensor on
+# the GPU (2+1D), for <Preequilibrium><FreestreamMilne><gpu>1; StringSourceGPU: the
+# 3dMCGlauber strings' source filled on the GPU, for <Hydro><MUSIC><string_source_gpu>1
+# (both opt-in, Metal and CUDA); the Metal buffers of both released (no ARC)
 commitHash="a4fd188fa3aba1afe11d237c454b9e14f47ecef0"
 
-git clone https://github.com/jhputschke/MUSIC4GPU.git -b music_2d_gpu $folderName
+git clone https://github.com/jhputschke/MUSIC4GPU.git -b XSCAPE $folderName
 cd $folderName
 git checkout $commitHash
 cd EOS
