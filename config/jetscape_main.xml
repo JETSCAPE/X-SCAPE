@@ -718,6 +718,14 @@
       <active_region_eps>0</active_region_eps>
       <active_region_halo>3</active_region_halo>
       <active_region_dtau>0.1</active_region_dtau>
+      <!-- the strings' energy-momentum source filled on the GPU (opt-in,
+           music4gpu StringSourceGPU, Metal and CUDA): 1 replaces the CPU's
+           loop over all cells in the steps where 3dMCGlauber strings deposit
+           (float, as the buffer the hydro kernel reads; not bit-identical).
+           Only without baryon source (Include_Rhob 0) and pre-flow
+           (stringPreEqFlowFactor 0); otherwise MUSIC keeps the CPU fill and
+           says why.  0: the CPU fill. -->
+      <string_source_gpu>0</string_source_gpu>
       <!--When there is a pre-equilibrium stage, and it is kept in memory, this has to be 1-->
       <output_evolution_every_N_timesteps>1</output_evolution_every_N_timesteps>
       <surface_in_memory>1</surface_in_memory>

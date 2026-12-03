@@ -291,6 +291,21 @@ void MpiMusic::InitializeHydro(Parameter parameter_list) {
            << " fm/c (GPU only)";
   }
 
+  // The strings' energy-momentum source filled on the GPU (music4gpu
+  // StringSourceGPU; opt-in): <string_source_gpu> 1.  3dMCGlauber strings
+  // without baryon source (Include_Rhob 0) and pre-flow; otherwise MUSIC keeps
+  // the CPU fill and says why.  Absent or 0: the CPU fill.
+  int string_source_gpu = 0;
+  if (auto *el = JetScapeXML::Instance()->GetElement(
+          {"Hydro", "MUSIC", "string_source_gpu"}, false)) {
+    el->QueryIntText(&string_source_gpu);
+  }
+  if (string_source_gpu != 0) {
+    music_hydro_ptr->set_parameter("string_source_gpu", string_source_gpu);
+    JSINFO << "MUSIC: the string source is filled on the GPU "
+              "(<string_source_gpu> 1)";
+  }
+
   double tau_hydro =
       (GetXMLElementDouble({"Hydro", "MUSIC", "Initial_time_tau_0"}));
   music_hydro_ptr->set_parameter("Initial_time_tau_0", tau_hydro);

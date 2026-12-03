@@ -65,7 +65,10 @@ folderName="music4gpu"
 # (9cd23f3, branch music_2d_gpu) FreeStreamGPU: free streaming's streaming and
 # stress tensor on the GPU (2+1D; Metal tested, CUDA written), for
 # <Preequilibrium><FreestreamMilne><gpu>1
-commitHash="9cd23f39c3aa574e5b1ab4d5b7e2a1e5685d3c37"
+# (b5e130a, branch music_2d_gpu) StringSourceGPU: the 3dMCGlauber strings'
+# source filled on the GPU, for <Hydro><MUSIC><string_source_gpu>1 (opt-in;
+# Metal tested, CUDA written)
+commitHash="b5e130af165b5c61e64b975dd9a864528f945c81"
 
 git clone https://github.com/jhputschke/MUSIC4GPU.git -b music_2d_gpu $folderName
 cd $folderName
