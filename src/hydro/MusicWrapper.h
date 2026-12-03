@@ -17,6 +17,7 @@
 #ifndef MUSICWRAPPER_H
 #define MUSICWRAPPER_H
 
+#include <map>
 #include <memory>
 
 #include "FluidDynamics.h"
@@ -340,6 +341,11 @@ class MpiMusic : public FluidDynamics {
   std::shared_ptr<HydroSourceJETSCAPE> hydro_source_terms_ptr;
 
   int initialProfile_;
+  //! Pre-equilibrium frames put into the combined history (its last one, at
+  //! MUSIC's tau0, is left out: MUSIC stores a frame there too).
+  int pre_eq_frames_in_history_ = 0;
+  //! The last check of a pre-equilibrium + hydro history (SetHydroGridInfo).
+  std::map<std::string, double> history_info_;
 
   // Allows the registration of the module so that it is available to be
   // used by the Jetscape framework.
@@ -471,6 +477,12 @@ class MpiMusic : public FluidDynamics {
   // reached the transverse grid boundary (MUSIC's reRunHydro): the stored
   // evolution is then truncated. Reset at the start of every evolution.
   bool get_hit_grid_boundary() const { return hit_grid_boundary_; }
+  //! The combined (pre-equilibrium + hydro) history of the last run, when the
+  //! pre-equilibrium evolution is kept in memory: tau_min, dtau, ntau, tau_last
+  //! (its last frame), pre_eq_frames, music_tau0, music_dtau, music_last (MUSIC's
+  //! last stored frame) and consistent (1: the history ends at MUSIC's last
+  //! frame).  Empty for a hydro-only history.
+  std::map<std::string, double> get_history_info() const { return history_info_; }
 
   // Thin pass-throughs to MUSIC's native in-memory store (music_hydro_ptr is
   // private, so the writer reaches it through these). music_hydro_ptr is only
