@@ -297,8 +297,19 @@ void iColoredHadronization::DoHadronization(
       << " partons after Hadronization";
 
 
-    pythia.next();
-    // event.list();
+    // A failed hadronization used to be ignored, and the unhadronized partons
+    // were then written out as hadrons. Now the event gets no hadrons from this
+    // module. PYTHIA has already retried internally (forceHadronLevel makes up
+    // to 10 attempts).
+    ++nEventsSeen;
+    if (!pythia.next()) {
+      ++nFailed;
+      JSWARN << "iColoredHadronization: PYTHIA hadronization failed ("
+            << nFailed << " of " << nEventsSeen
+            << " events so far); no hadrons are added for this event.";
+      shower.clear();
+      return;
+    }
 
     unsigned int ip = hOut.size();
     for (unsigned int i = 0; i < event.size(); ++i) {
@@ -307,6 +318,11 @@ void iColoredHadronization::DoHadronization(
       //if ( !event[i].isHadron() )  continue;
       if (fabs(event[i].eta()) > 20)
         continue; //To prevent "nan" from propagating, very rare though
+      if (event[i].colType() != 0) {  // never output partons as hadrons
+      JSWARN << "iColoredHadronization: coloured final-state particle "
+             << event[i].id() << " after hadronization; skipped.";
+      continue;
+    }
 
       double x[4] = {0, 0, 0, 0};
       hOut.push_back(make_shared<Hadron>(ip, event[i].id(), event[i].status(),
@@ -318,4 +334,14 @@ void iColoredHadronization::DoHadronization(
 
 
   shower.clear();
+}
+
+void iColoredHadronization::FinishTask() {
+  if (nFailed > 0)
+    JSWARN << "iColoredHadronization: PYTHIA hadronization failed in "
+           << nFailed << " of " << nEventsSeen
+           << " events; these events have no hadrons from this module.";
+  else
+    JSINFO << "iColoredHadronization: no hadronization failures in "
+           << nEventsSeen << " events.";
 }
