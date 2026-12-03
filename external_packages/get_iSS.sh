@@ -19,11 +19,13 @@
 # undecayed primaries (decay_smash_list, keep_primaries; branch smash_ready) + the
 # correlated sampling and the surface preparation on OpenMP threads (OMP_NUM_THREADS),
 # bit-identical at any thread count -- 2.4 -> 0.43 s per surface at 10 threads; the
-# uncorrelated sampling is unchanged -- until they are merged upstream)
+# uncorrelated sampling is unchanged; branch deltaf_table_cache: the NEoS-BQS delta f
+# tables parsed once per process, not once per sampled surface -- until they are merged
+# upstream)
 folderName="iSS"
-commitHash="0be6daf4cdf6274545b4756a6c01fae8a8a2d809"
+commitHash="839f33e206ec049118eaced83f1000f7feec2984"
 
-git clone https://github.com/jhputschke/iSS -b sampling_omp iSS
+git clone https://github.com/jhputschke/iSS -b deltaf_table_cache iSS
 cd $folderName
 git checkout $commitHash
 
