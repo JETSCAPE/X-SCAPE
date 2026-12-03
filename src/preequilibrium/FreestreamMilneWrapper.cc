@@ -21,6 +21,56 @@
 
 #include "JetScapeLogger.h"
 #include "FreestreamMilneWrapper.h"
+#include "FreestreamMilne.cpp"
+
+#include <cmath>
+#include <vector>
+
+#if defined(USE_METAL) || defined(USE_CUDA)
+#include "gpu/FreeStreamGPU.h"
+
+namespace {
+// freestream-milne's tensor back-end on music4gpu's FreeStreamGPU: the streaming
+// and the stress tensor of each time step on the GPU, the rest on the CPU.
+class FreeStreamGPUBackend : public FSTensorBackend {
+ public:
+  bool setup2d(const parameters &p, const float *z, const double *zx,
+               const double *zy, const double *zxy) override {
+    if (!FreeStreamGPU::available()) return false;
+    n_ = p.DIM;
+    tau0_ = p.TAU0;
+    std::vector<float> fx(zx, zx + n_), fy(zy, zy + n_), fxy(zxy, zxy + n_);
+    // the directions and the grid exactly as freeStream computes them
+    std::vector<float> c(p.DIM_PHIP), s(p.DIM_PHIP);
+    for (int k = 0; k < p.DIM_PHIP; k++) {
+      const float phip = float(k) * (2.0 * M_PI) / float(p.DIM_PHIP);
+      c[k] = static_cast<float>(std::cos(static_cast<double>(phip)));
+      s[k] = static_cast<float>(std::sin(static_cast<double>(phip)));
+    }
+    const float xmin = (-1.0) * ((float)(p.DIM_X - 1) / 2.0) * p.DX;
+    const float ymin = (-1.0) * ((float)(p.DIM_Y - 1) / 2.0) * p.DY;
+    return gpu_.setup(p.DIM_X, p.DIM_Y, p.DIM_PHIP, p.DX, p.DY, xmin, ymin, z,
+                      fx.data(), fy.data(), fxy.data(), c.data(), s.data());
+  }
+  bool stress_tensor(float tau, float **stressTensor) override {
+    buf_.resize(static_cast<size_t>(10) * n_);
+    if (!gpu_.stress_tensor(tau, tau - tau0_, buf_.data())) return false;
+    for (int ivar = 0; ivar < 10; ivar++)
+      std::copy(buf_.begin() + static_cast<size_t>(ivar) * n_,
+                buf_.begin() + static_cast<size_t>(ivar + 1) * n_,
+                stressTensor[ivar]);
+    return true;
+  }
+  std::string name() const override { return FreeStreamGPU::backend(); }
+
+ private:
+  FreeStreamGPU gpu_;
+  int n_ = 0;
+  float tau0_ = 0.f;
+  std::vector<float> buf_;
+};
+}  // namespace
+#endif
 
 using namespace std;
 
@@ -33,10 +83,7 @@ FreestreamMilneWrapper::FreestreamMilneWrapper() {
   SetId("Freestream-Milne");
 }
 
-FreestreamMilneWrapper::~FreestreamMilneWrapper() {
-  if (preequilibrium_status_ != NOT_STARTED)
-    delete fsmilne_ptr;
-}
+FreestreamMilneWrapper::~FreestreamMilneWrapper() { delete fsmilne_ptr; }
 
 void FreestreamMilneWrapper::InitializePreequilibrium() {
   JSINFO << "Initialize freestream-milne ...";
@@ -82,6 +129,32 @@ void FreestreamMilneWrapper::InitializePreequilibrium() {
   // setting for the number of time steps
   int ntau = GetXMLElementInt({"Preequilibrium", "FreestreamMilne", "ntau"});
   params->NT = ntau;
+
+  // number of momentum directions phi_p in the angular integral of the
+  // streamed energy-momentum tensor (the cost is cells x dim_phip x ntau).
+  // Absent or 0: the input file's DIM_PHIP (500 in freestream_input).
+  // freestream-milne raises it to its arc-length minimum,
+  // ceil(2 pi (taus - tau0) / min(dx, dy)), in any case.
+  int dim_phip =
+      GetXMLElementInt({"Preequilibrium", "FreestreamMilne", "dim_phip"}, false);
+  if (dim_phip > 0) params->DIM_PHIP = dim_phip;
+  // <gpu> 1: the streaming and the stress tensor of each time step on the GPU
+  // (2+1D; Metal or CUDA builds); the Landau matching stays on the CPU.
+  gpu_requested_ =
+      GetXMLElementInt({"Preequilibrium", "FreestreamMilne", "gpu"}, false) == 1;
+  if (gpu_requested_) {
+#if defined(USE_METAL) || defined(USE_CUDA)
+    tensor_backend_ = std::make_unique<FreeStreamGPUBackend>();
+    fsmilne_ptr->set_tensor_backend(tensor_backend_.get());
+    JSINFO << "freestream-milne: <gpu> 1, streaming and stress tensor on the GPU (2+1D)";
+#else
+    JSWARN << "freestream-milne: <gpu> 1, but this build has no GPU (neither "
+              "USE_METAL nor USE_CUDA): free streaming runs on the CPU";
+#endif
+  }
+  JSINFO << "freestream-milne: " << params->DIM_PHIP
+         << " directions phi_p (" << (dim_phip > 0 ? "<dim_phip>" : input_file)
+         << "), " << ntau << " time steps";
 
   // setting for the parameters E_DEP_FS, E_R, TAU_R, ALPHA
   int E_DEP_FS =
@@ -149,4 +222,56 @@ void FreestreamMilneWrapper::get_fluid_cell_with_index(
     }
   }
   info_ptr->bulk_Pi = fluidCell_ptr.bulkPi;
+}
+
+int FreestreamMilneWrapper::get_number_of_fluid_cells() {
+  return fsmilne_ptr ? fsmilne_ptr->get_number_of_fluid_cells() : 0;
+}
+
+void FreestreamMilneWrapper::clear_evolution_data() {
+  if (fsmilne_ptr) fsmilne_ptr->clear_evolution_data();
+}
+
+Jetscape::real FreestreamMilneWrapper::GetPreequilibriumStartTime() const {
+  return fsmilne_ptr ? fsmilne_ptr->GetPreequilibriumStartTime() : 0.;
+}
+
+Jetscape::real FreestreamMilneWrapper::GetPreequilibriumEvodtau() const {
+  return fsmilne_ptr ? fsmilne_ptr->GetPreequilibriumEvodtau() : 0.;
+}
+
+int FreestreamMilneWrapper::get_ntau() const {
+  return fsmilne_ptr ? fsmilne_ptr->get_ntau() : 0;
+}
+
+int FreestreamMilneWrapper::GetDirections() const {
+  return fsmilne_ptr ? fsmilne_ptr->params.DIM_PHIP : 0;
+}
+
+int FreestreamMilneWrapper::GetTimeSteps() const {
+  return fsmilne_ptr ? fsmilne_ptr->params.NT : 0;
+}
+
+std::string FreestreamMilneWrapper::GetStreamingBackend() const {
+  return fsmilne_ptr ? fsmilne_ptr->last_backend_ : std::string();
+}
+
+double FreestreamMilneWrapper::GetStreamingSeconds() const {
+  return fsmilne_ptr ? fsmilne_ptr->last_seconds_ : 0.;
+}
+
+bool FreestreamMilneWrapper::GpuAvailable() {
+#if defined(USE_METAL) || defined(USE_CUDA)
+  return FreeStreamGPU::available();
+#else
+  return false;
+#endif
+}
+
+std::string FreestreamMilneWrapper::GpuBackendName() {
+#if defined(USE_METAL) || defined(USE_CUDA)
+  return GpuAvailable() ? std::string(FreeStreamGPU::backend()) : std::string();
+#else
+  return std::string();
+#endif
 }

@@ -145,7 +145,10 @@ fi
 # CWD-relative. These are read-only, so sharing them across runs is safe.
 # LBT-tables: Matter's recoil now honours LBT_TABLES_PATH too, but binaries
 # built before that read ./LBT-tables, so the link keeps them working.
-for asset in tables eps09 LHAPDF_Lib nucleusConfigs data_table LBT-tables; do
+# trento_data: TRENTo's centrality tables (shared; a table one run makes is kept for the
+# next ones); freestream_input: freestream-milne's input file, read from the working
+# directory (without it, it silently takes built-in defaults)
+for asset in tables eps09 LHAPDF_Lib nucleusConfigs data_table LBT-tables trento_data freestream_input; do
   if [ -e "$DATA_DIR/$asset" ] && [ ! -e "$RUN_DIR/$asset" ]; then
     ln -s "$DATA_DIR/$asset" "$RUN_DIR/$asset"
   fi

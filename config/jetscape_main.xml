@@ -489,8 +489,16 @@
       <name>FreestreamMilne</name>
       <freestream_input_file>freestream_input</freestream_input_file>
       <!-- number of timesteps for the evolution, this defines the dtau = (taus - tauj)  / ntau -->
-      <!-- in the case of <evolutionInMemory>1</evolutionInMemory> this will also set the time step for the hydro, make sure that it is small enough -->
+      <!-- in the case of <evolutionInMemory>1</evolutionInMemory> this is also the spacing of MUSIC's stored frames:
+           MUSIC then steps with dtau / <output_evolution_every_N_timesteps>, so make that small enough -->
       <ntau>50</ntau>
+      <!-- number of momentum directions phi_p in the angular integral (cost: cells x dim_phip x ntau);
+           0: the input file's DIM_PHIP (500).  freestream-milne raises it to
+           ceil(2 pi (taus - tau0) / min(dx, dy)) in any case -->
+      <dim_phip>0</dim_phip>
+      <!-- 1: the streaming and the stress tensor of each time step on the GPU (2+1D; Metal or CUDA builds),
+           the Landau matching on the CPU.  0: everything on the CPU -->
+      <gpu>0</gpu>
 
       <!--Energy dependent free streaming time (Phys.Rev.C 103 (2021) 5, 054904, see Eq. 19)-->
       <!--This overrides the constant free streaming time defined by taus-->
