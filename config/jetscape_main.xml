@@ -370,9 +370,14 @@
     <deltaT>0.1</deltaT>
     <formTime> -0.1</formTime>
     <maxT>20</maxT>
-    <tStart> 0.6 </tStart> <!-- Start time of jet quenching, proper time, fm/c; with a hydro
-                                Matter, LBT and AdSCFT use the hydro's start time instead
-                                (FluidDynamics::GetHydroStartTime; MUSIC: its tau0)   -->
+    <tStart> 0.6 </tStart> <!-- Start time of jet quenching (Matter, LBT, AdSCFT), proper
+                                time, fm/c.  It decides also with a hydro: before it the
+                                medium is not used, and the hydro's stored medium is vacuum
+                                before its first frame (MUSIC prints both per event).  -->
+    <!-- 1: the hydro's start time (FluidDynamics::GetHydroStartTime, MUSIC: its tau0)
+         replaces <tStart>, X-SCAPE's rule up to js-contrib v1.6 (with free streaming in
+         memory it skips the pre-equilibrium medium).  0 (default): <tStart>, as JETSCAPE. -->
+    <tStartFromHydro> 0 </tStartFromHydro>
     <mutex>ON</mutex>
     <!-- Showers of one event in parallel (OpenMP), one per shower-initiating parton
          (with ISR/MPI tens per event).  0: off, serial (the default).  N > 0: N threads;
@@ -405,11 +410,10 @@
       <broadening_on> 0 </broadening_on>
       <brick_med> 0 </brick_med>   <!-- Set brick_med to 1 while using Brick Hydro module-->
       <brick_length> 5.0 </brick_length>
-      <!-- Where <Eloss><tStart> (with a hydro: its start time) cuts the recoil steps and the
-           qhat table along a parton's path. 0: at tStart cosh(y), y the spatial rapidity of
-           the parton's current position, for every point (Matter's original cut).
-           1: at each point's own proper time, tau < tStart; with MUSIC this is where its
-           evolution begins, i.e. the events of tStart 0 with the hydro lookup deciding. -->
+      <!-- Where <Eloss><tStart> (with <tStartFromHydro> 1: the hydro's start time) cuts the
+           recoil steps and the qhat table along a parton's path. 0: at tStart cosh(y), y the
+           spatial rapidity of the parton's current position, for every point (Matter's
+           original cut).  1: at each point's own proper time, tau < tStart. -->
       <tStart_at_point> 0 </tStart_at_point>
       <hydro_Tc> 0.16 </hydro_Tc>
       <!-- Pick a qhat formula -->
@@ -489,8 +493,19 @@
       <name>FreestreamMilne</name>
       <freestream_input_file>freestream_input</freestream_input_file>
       <!-- number of timesteps for the evolution, this defines the dtau = (taus - tauj)  / ntau -->
-      <!-- in the case of <evolutionInMemory>1</evolutionInMemory> this will also set the time step for the hydro, make sure that it is small enough -->
+      <!-- in the case of <evolutionInMemory>1</evolutionInMemory> this is also the spacing of MUSIC's stored frames:
+           MUSIC then steps with dtau / <output_evolution_every_N_timesteps>, so make that small enough -->
       <ntau>50</ntau>
+      <!-- number of momentum directions phi_p in the angular integral (cost: cells x dim_phip x ntau);
+           0: the input file's DIM_PHIP (500).  freestream-milne raises it to
+           ceil(2 pi (taus - tau0) / min(dx, dy)) in any case -->
+      <dim_phip>0</dim_phip>
+      <!-- 1: the streaming and the stress tensor of each time step on the GPU (2+1D; Metal or CUDA builds),
+           the Landau matching on the CPU.  0: everything on the CPU -->
+      <gpu>0</gpu>
+      <!-- 1: freestream-milne's own terminal output (parameters, energies, timings) and the
+           per-event lines; 0: quiet (its errors and warnings are printed anyway) -->
+      <verbose>0</verbose>
 
       <!--Energy dependent free streaming time (Phys.Rev.C 103 (2021) 5, 054904, see Eq. 19)-->
       <!--This overrides the constant free streaming time defined by taus-->
@@ -710,6 +725,14 @@
       <active_region_eps>0</active_region_eps>
       <active_region_halo>3</active_region_halo>
       <active_region_dtau>0.1</active_region_dtau>
+      <!-- the strings' energy-momentum source filled on the GPU (opt-in,
+           music4gpu StringSourceGPU, Metal and CUDA): 1 replaces the CPU's
+           loop over all cells in the steps where 3dMCGlauber strings deposit
+           (float, as the buffer the hydro kernel reads; not bit-identical).
+           Only without baryon source (Include_Rhob 0) and pre-flow
+           (stringPreEqFlowFactor 0); otherwise MUSIC keeps the CPU fill and
+           says why.  0: the CPU fill. -->
+      <string_source_gpu>0</string_source_gpu>
       <!--When there is a pre-equilibrium stage, and it is kept in memory, this has to be 1-->
       <output_evolution_every_N_timesteps>1</output_evolution_every_N_timesteps>
       <surface_in_memory>1</surface_in_memory>
@@ -995,6 +1018,11 @@
       <!-- hydro_mode == 1 read in surface file from MUSIC (2+1)D -->
       <!-- hydro_mode == 2 read in surface file from MUSIC (3+1)D -->
       <hydro_mode>1</hydro_mode>
+      <!-- hydro_mode 1 (a boost-invariant, 2+1D surface): the hadrons of a boost-invariant event
+           with y uniform in [y_LB, y_RB], the yield scaled by y_RB - y_LB (|eta| < y_RB is then
+           complete).  hydro_mode 2 emits at each cell's own eta_s and does not use them. -->
+      <y_LB>-5.0</y_LB>
+      <y_RB>5.0</y_RB>
 
       <!-- file path for the default input file  -->
       <iSS_input_file>../external_packages/iSS/iSS_parameters.dat</iSS_input_file>

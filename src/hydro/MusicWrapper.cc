@@ -291,6 +291,21 @@ void MpiMusic::InitializeHydro(Parameter parameter_list) {
            << " fm/c (GPU only)";
   }
 
+  // The strings' energy-momentum source filled on the GPU (music4gpu
+  // StringSourceGPU; opt-in): <string_source_gpu> 1.  3dMCGlauber strings
+  // without baryon source (Include_Rhob 0) and pre-flow; otherwise MUSIC keeps
+  // the CPU fill and says why.  Absent or 0: the CPU fill.
+  int string_source_gpu = 0;
+  if (auto *el = JetScapeXML::Instance()->GetElement(
+          {"Hydro", "MUSIC", "string_source_gpu"}, false)) {
+    el->QueryIntText(&string_source_gpu);
+  }
+  if (string_source_gpu != 0) {
+    music_hydro_ptr->set_parameter("string_source_gpu", string_source_gpu);
+    JSINFO << "MUSIC: the string source is filled on the GPU "
+              "(<string_source_gpu> 1)";
+  }
+
   double tau_hydro =
       (GetXMLElementDouble({"Hydro", "MUSIC", "Initial_time_tau_0"}));
   music_hydro_ptr->set_parameter("Initial_time_tau_0", tau_hydro);
@@ -701,11 +716,35 @@ void MpiMusic::EvolveHydro() {
     JSINFO << "Hydro initial time set by pre-equilibrium module tau0 = " << tau0
            << " fm/c";
     if (flag_output_evo_to_memory == 1) {
-      // need to ensure preEq and hydro use the same dtau so that
-      // the combined evolution history file is properly set
-      double dtau = pre_eq_ptr->GetPreequilibriumEvodtau();
-      JSINFO << "Reset MUSIC dtau by PreEq module: dtau = " << dtau << " fm/c";
+      // The combined history (pre-equilibrium frames, then MUSIC's) has one
+      // spacing, the pre-equilibrium module's.  MUSIC stores a frame every
+      // output_evolution_every_N_timesteps steps (hydroDtau = dtau x N), so its
+      // step is that spacing / N: with N > 1 the earlier rule (step = spacing)
+      // stored MUSIC's frames N times farther apart than the history assumed.
+      // The pre-equilibrium frame count and N together set MUSIC's step.
+      const double dtau_frames = pre_eq_ptr->GetPreequilibriumEvodtau();
+      int n_every = GetXMLElementInt(
+          {"Hydro", "MUSIC", "output_evolution_every_N_timesteps"}, false);
+      if (n_every < 1) n_every = 1;
+      const double dtau = dtau_frames / n_every;
+      JSINFO << "Reset MUSIC dtau by PreEq module: dtau = " << dtau
+             << " fm/c (frames every " << dtau_frames
+             << " fm/c, a MUSIC frame every " << n_every << " steps)";
       music_hydro_ptr->set_parameter("dtau", dtau);
+      // MUSIC's late step keeps the frames on their grid only when it divides
+      // the frame spacing: take the nearest such step.
+      if (late_delta_tau_ > 0.) {
+        const double ratio = dtau_frames / late_delta_tau_;
+        const long k = std::max(1L, std::lround(ratio));
+        if (std::abs(ratio - k) > 1e-6 * std::max(1.0, ratio)) {
+          const double late = dtau_frames / k;
+          JSWARN << "late_delta_tau " << late_delta_tau_
+                 << " fm/c does not divide the frame spacing " << dtau_frames
+                 << " fm/c of the combined history: using " << late << " fm/c";
+          late_delta_tau_ = late;
+          music_hydro_ptr->set_parameter("late_delta_tau", late_delta_tau_);
+        }
+      }
       if (!has_source_terms) {
         // only the preEq evo with the first hydro without source term
         // will be stored in memory for jet energy loss calculations
@@ -801,12 +840,14 @@ void MpiMusic::EvolveHydro() {
       JSINFO << "Number of fluid cells received by JETSCAPE: "
              << bulk_info.get_data_size()
              << (bulk_info.UsesDataVector() ? " (slim copy)" : "");
+      LogEnergyLossStartTime();
     }
   } else if (flag_ensure_MusicWrapper_output) {
     PassHydroEvolutionHistoryToFramework();
     JSINFO << "number of fluid cells received by the JETSCAPE: "
            << bulk_info.get_data_size()
            << (bulk_info.UsesDataVector() ? " (slim copy)" : "");
+    LogEnergyLossStartTime();
   }
 
   if (flag_output_evo_to_file == 1) {
@@ -1088,13 +1129,62 @@ void MpiMusic::SetHydroGridInfo() {
 
   bulk_info.boost_invariant = music_hydro_ptr->is_boost_invariant();
 
+  history_info_.clear();
   if (flag_preEq_output_evo_to_memory == 0) {
     bulk_info.tau_min = music_hydro_ptr->get_hydro_tau0();
     bulk_info.dtau = music_hydro_ptr->get_hydro_dtau();
     bulk_info.ntau = music_hydro_ptr->get_ntau();
   } else {
-    bulk_info.ntau = music_hydro_ptr->get_ntau() + pre_eq_ptr->get_ntau();
+    bulk_info.ntau = music_hydro_ptr->get_ntau() + pre_eq_frames_in_history_;
+    // The combined history's last frame should be MUSIC's: one spacing for
+    // both parts, MUSIC's frames every dtau x N.
+    const double tau_last = bulk_info.tau_min + (bulk_info.ntau - 1) * bulk_info.dtau;
+    const double tau_music = music_hydro_ptr->get_hydro_tau0() +
+        (music_hydro_ptr->get_ntau() - 1) * music_hydro_ptr->get_hydro_dtau();
+    JSINFO << "Pre-equilibrium + hydro history: " << bulk_info.ntau
+           << " frames from " << bulk_info.tau_min << " fm/c every "
+           << bulk_info.dtau << " fm/c, last " << tau_last
+           << " fm/c (MUSIC's last frame " << tau_music << " fm/c)";
+    const bool consistent = std::abs(tau_last - tau_music) <= 0.5 * bulk_info.dtau;
+    history_info_ = {{"tau_min", bulk_info.tau_min},
+                     {"dtau", bulk_info.dtau},
+                     {"ntau", double(bulk_info.ntau)},
+                     {"tau_last", tau_last},
+                     {"pre_eq_frames", double(pre_eq_frames_in_history_)},
+                     {"music_tau0", music_hydro_ptr->get_hydro_tau0()},
+                     {"music_dtau", music_hydro_ptr->get_hydro_dtau()},
+                     {"music_last", tau_music},
+                     {"consistent", consistent ? 1.0 : 0.0}};
+    if (!consistent) {
+      JSWARN << "the combined history's frames do not match MUSIC's: MUSIC "
+             << "stores a frame every " << music_hydro_ptr->get_hydro_dtau()
+             << " fm/c, the history assumes " << bulk_info.dtau << " fm/c";
+    }
   }
+}
+
+// Per event, after the history is stored: where Matter, LBT and AdSCFT start the
+// medium interaction (<Eloss><tStart>, or MUSIC's tau0 with <tStartFromHydro> 1;
+// JetEnergyLoss::EnergyLossStartTime) and where the stored medium they read begins.
+void MpiMusic::LogEnergyLossStartTime() {
+  if (GetXMLElement({"Eloss", "tStart"}, false) == nullptr)
+    return;  // no energy loss configured
+  const double t_xml = GetXMLElementDouble({"Eloss", "tStart"});
+  const bool from_hydro =
+      GetXMLElementInt({"Eloss", "tStartFromHydro"}, false) != 0;
+  const double tau0 = music_hydro_ptr->get_hydro_tau0();
+  const double t_medium = bulk_info.tau_min;
+  const double t = from_hydro ? tau0 : t_xml;
+  std::ostringstream msg;
+  msg << "Energy loss start time = " << t << " fm/c ("
+      << (from_hydro ? "MUSIC's tau0, <Eloss><tStartFromHydro> 1"
+                     : "<Eloss><tStart>")
+      << "); " << GetId() << ": tau0 = " << tau0
+      << " fm/c, stored medium from " << t_medium << " fm/c";
+  if (t < t_medium - 1e-4)
+    msg << "; before " << t_medium
+        << " fm/c the medium lookup is vacuum";
+  JSINFO << msg.str();
 }
 
 void MpiMusic::PassHydroSurfaceToFramework() {
@@ -1139,7 +1229,23 @@ void MpiMusic::PassPreEqEvolutionHistoryToFramework() {
 
   SetPreEqGridInfo();
 
-  for (int i = 0; i < number_of_cells; i++) {
+  // The pre-equilibrium frames run from tauj to its end time, which is MUSIC's
+  // tau0; MUSIC's first stored frame is at tau0 as well.  Keep that time once
+  // (MUSIC's frame, which starts from these fields): with both, every hydro
+  // frame of the combined history sat one spacing too late.
+  const int n_frames = pre_eq_ptr->get_ntau();
+  const int per_frame = n_frames > 0 ? number_of_cells / n_frames : 0;
+  int n_store = number_of_cells;
+  pre_eq_frames_in_history_ = n_frames;
+  if (n_frames > 1 && per_frame * n_frames == number_of_cells) {
+    n_store = number_of_cells - per_frame;
+    pre_eq_frames_in_history_ = n_frames - 1;
+  } else if (number_of_cells > 0) {
+    JSWARN << "pre-equilibrium history: " << number_of_cells << " cells in "
+           << n_frames << " frames; its last frame is kept (and doubles "
+           << "MUSIC's first)";
+  }
+  for (int i = 0; i < n_store; i++) {
     std::unique_ptr<FluidCellInfo> fluid_cell_info_ptr(new FluidCellInfo);
     pre_eq_ptr->get_fluid_cell_with_index(i, fluid_cell_info_ptr);
     StoreHydroEvolutionHistory(fluid_cell_info_ptr);

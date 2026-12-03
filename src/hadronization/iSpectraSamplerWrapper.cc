@@ -96,6 +96,16 @@ void iSpectraSamplerWrapper::InitTask() {
   iSpectraSampler_ptr_->paraRdr_ptr->setVal("JSechoLevel", echoLevel);
 
   iSpectraSampler_ptr_->paraRdr_ptr->setVal("hydro_mode", hydro_mode);
+  // optional: the rapidity window of a boost-invariant (2+1D) surface with
+  // hydro_mode 1 (iSS samples y uniformly in [y_LB, y_RB], the yield scaled by
+  // the width); without them the parameter file's (+-5).  hydro_mode 2 emits at
+  // each cell's own eta_s and does not use them.
+  for (const char *key : {"y_LB", "y_RB"}) {
+    if (GetXMLElement({"SoftParticlization", "iSS", key}, false) != nullptr) {
+      iSpectraSampler_ptr_->paraRdr_ptr->setVal(
+          key, GetXMLElementDouble({"SoftParticlization", "iSS", key}));
+    }
+  }
   iSpectraSampler_ptr_->paraRdr_ptr->setVal("afterburner_type",
                                             afterburner_type);
   iSpectraSampler_ptr_->paraRdr_ptr->setVal("output_samples_into_files", 0);

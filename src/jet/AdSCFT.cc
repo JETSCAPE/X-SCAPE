@@ -66,6 +66,7 @@ void AdSCFT::InitTask() {
 
   // Vac or Med
   in_vac = GetXMLElementDouble({"Eloss", "AdSCFT", "in_vac"});
+  tStart = ReadEnergyLossStartTime("AdSCFT");
 }
 
 void AdSCFT::WriteTask(weak_ptr<JetScapeWriter> w) {
@@ -82,10 +83,9 @@ void AdSCFT::DoEnergyLoss(double deltaT, double time, double Q2,
   VERBOSESHOWER(8) << MAGENTA << "SentInPartons Signal received : " << deltaT
                    << " " << Q2 << " " << &pIn;
 
-  // With a hydro, tStart is the fluid's start time (FluidDynamics::
-  // GetHydroStartTime, MUSIC: its tau0 of the run), not <Eloss><tStart>: the
-  // medium interaction begins where the stored evolution does.
-  GetHydroTau0Signal(tStart);
+  // The medium interaction starts at <Eloss><tStart>, or with
+  // <Eloss><tStartFromHydro> 1 at the hydro's start time (MUSIC: its tau0).
+  tStart = EnergyLossStartTime();
 
   for (int i = 0; i < pIn.size(); i++) {
     // Skip photons

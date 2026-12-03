@@ -142,7 +142,7 @@ void Matter::InitTask() {
   qhatB = GetXMLElementDouble({"Eloss", "Matter", "qhatB"});
   qhatC = GetXMLElementDouble({"Eloss", "Matter", "qhatC"});
   qhatD = GetXMLElementDouble({"Eloss", "Matter", "qhatD"});
-  tStart = GetXMLElementDouble({"Eloss", "tStart"});
+  tStart = ReadEnergyLossStartTime("Matter");
   tStart_at_point =
       GetXMLElementInt({"Eloss", "Matter", "tStart_at_point"}, false);
   // run_alphas = GetXMLElementInt({"Eloss", "Matter", "run_alphas"});
@@ -328,10 +328,9 @@ void Matter::DoEnergyLoss(double deltaT, double time, double Q2,
 
   VERBOSE(8) << " qhat0 = " << qhat0 << " qhat = " << qhat;
 
-  // With a hydro, tStart is the fluid's start time (FluidDynamics::
-  // GetHydroStartTime, MUSIC: its tau0 of the run), not <Eloss><tStart>: the
-  // medium interaction begins where the stored evolution does.
-  GetHydroTau0Signal(tStart);
+  // The medium interaction starts at <Eloss><tStart>, or with
+  // <Eloss><tStartFromHydro> 1 at the hydro's start time (MUSIC: its tau0).
+  tStart = EnergyLossStartTime();
 
   for (int i = 0; i < pIn.size(); i++) {
     // Reject photons and leptons (passed through untouched)
