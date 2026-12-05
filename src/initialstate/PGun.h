@@ -46,9 +46,10 @@ using namespace Jetscape;
     <rapidity>.
 */
 class PGun : public HardProcess {
+ protected:
+  // protected (not private) for PGunDiJet, which reuses the gun's settings
   static Pythia8::Pythia InternalHelperPythia;
 
- private:
   double fixed_pT;
   double parID;
   double rapidity_ = 0.0;
@@ -59,6 +60,7 @@ class PGun : public HardProcess {
   std::vector<std::pair<double, double>> points_;
   int activePoint_ = 0;
 
+ private:
   // Allows the registration of the module so that it is available to be used by
   // the Jetscape framework.
   static RegisterJetScapeModule<PGun> reg;

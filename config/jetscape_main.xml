@@ -246,6 +246,29 @@
       <points></points>
     </PGun>
 
+    <!-- Back-to-back gun (PGunDiJet.h): a dijet, or a photon (parID 22) / Z (23, decayed
+         to mu+ mu-) and its recoil parton, back to back in phi, from the origin.  The first
+         object (the trigger) takes PGun's tags; <recoil>: parID (auto: q -> qbar, g -> g;
+         a photon / Z trigger needs 1..5, -1..-5 or 21), pT (default the trigger's) or xJ
+         (pT2 = xJ pT1), dy (y2 = y1 + dy).  <points> "pT1 y1 pT2 dy ..." (event i uses
+         point i mod K) overrides them.  <fire> both | first | second: one object only,
+         with the kinematics of both (the same events), for a linearity test -->
+    <PGunDiJet>
+      <name>PGunDiJet</name>
+      <pT>100</pT>
+      <parID>21</parID>
+      <rapidity>0</rapidity>
+      <phi>0</phi>
+      <points></points>
+      <recoil>
+        <parID>auto</parID>
+        <pT></pT>
+        <xJ></xJ>
+        <dy></dy>
+      </recoil>
+      <fire>both</fire>
+    </PGunDiJet>
+
     <!-- Pythia Gun -->
     <!-- Sensible defaults are set in the class. ptHat etc. get their own field -->
     <PythiaGun>
