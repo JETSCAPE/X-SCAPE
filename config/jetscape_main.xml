@@ -729,6 +729,12 @@
            source, so that leg C - background is the wake's second moment
            without a calibrated response width.  Leg A needs
            <store_evolution> 1.  none: off (the calibrated route). -->
+      <!-- > 1: a boost-invariant initial state (TRENTo + free streaming, one
+           eta cell) extruded to this many eta_s cells of extrude_deta: a
+           boost-invariant 3+1D medium (the 3D reference of the 2+1D wake);
+           0: off -->
+      <extrude_eta> 0 </extrude_eta>
+      <extrude_deta> 0.2 </extrude_deta>
       <eta_moment_leg> none </eta_moment_leg>
       <eta_moment_background> none </eta_moment_background>
       <!-- 1: hand the evolution to the framework (bulk_info, for jet energy loss)

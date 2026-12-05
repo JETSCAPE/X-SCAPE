@@ -569,13 +569,49 @@ int MpiMusic::InitializeHydroEnergyProfile() {
     music_hydro_ptr->generate_hydro_source_terms();
     double tau0 = pre_eq_ptr->GetPreequilibriumEndTime();
     JSINFO << "Hydro initial time  tau0 = " << tau0 << " fm";
-    music_hydro_ptr->initialize_hydro_from_jetscape_preequilibrium_vectors(
-        tau0, dx, dz, z_max, nz, pre_eq_ptr->e_, pre_eq_ptr->P_,
-        pre_eq_ptr->utau_, pre_eq_ptr->ux_, pre_eq_ptr->uy_, pre_eq_ptr->ueta_,
-        pre_eq_ptr->pi00_, pre_eq_ptr->pi01_, pre_eq_ptr->pi02_,
-        pre_eq_ptr->pi03_, pre_eq_ptr->pi11_, pre_eq_ptr->pi12_,
-        pre_eq_ptr->pi13_, pre_eq_ptr->pi22_, pre_eq_ptr->pi23_,
-        pre_eq_ptr->pi33_, pre_eq_ptr->bulk_Pi_);
+    // <extrude_eta> N (> 1) with a boost-invariant (one eta cell) initial
+    // state: the same transverse profile in N eta_s cells of <extrude_deta>,
+    // a boost-invariant 3+1D medium (the reference for the 2+1D wake).
+    const int n_ext =
+        GetXMLElementInt({"Hydro", "MUSIC", "extrude_eta"}, false);
+    if (n_ext > 1 && nz == 1) {
+      const double d_ext =
+          GetXMLElementDouble({"Hydro", "MUSIC", "extrude_deta"}, false);
+      if (!(d_ext > 0.0)) {
+        JSWARN << "<Hydro><MUSIC><extrude_eta> needs <extrude_deta> > 0";
+        exit(1);
+      }
+      // MUSIC's index (ny neta) ix + neta iy + ieta: eta runs fastest
+      auto ext = [n_ext](const std::vector<double> &v) {
+        std::vector<double> o(v.size() * n_ext);
+        for (std::size_t i = 0; i < v.size(); i++)
+          for (int k = 0; k < n_ext; k++)
+            o[i * n_ext + k] = v[i];
+        return o;
+      };
+      nz = n_ext;
+      dz = d_ext;
+      z_max = 0.5 * n_ext * d_ext;
+      JSINFO << "MUSIC " << GetId() << ": the boost-invariant initial state "
+             << "extruded to " << nz << " eta_s cells of " << dz;
+      music_hydro_ptr->initialize_hydro_from_jetscape_preequilibrium_vectors(
+          tau0, dx, dz, z_max, nz, ext(pre_eq_ptr->e_), ext(pre_eq_ptr->P_),
+          ext(pre_eq_ptr->utau_), ext(pre_eq_ptr->ux_), ext(pre_eq_ptr->uy_),
+          ext(pre_eq_ptr->ueta_), ext(pre_eq_ptr->pi00_),
+          ext(pre_eq_ptr->pi01_), ext(pre_eq_ptr->pi02_),
+          ext(pre_eq_ptr->pi03_), ext(pre_eq_ptr->pi11_),
+          ext(pre_eq_ptr->pi12_), ext(pre_eq_ptr->pi13_),
+          ext(pre_eq_ptr->pi22_), ext(pre_eq_ptr->pi23_),
+          ext(pre_eq_ptr->pi33_), ext(pre_eq_ptr->bulk_Pi_));
+    } else {
+      music_hydro_ptr->initialize_hydro_from_jetscape_preequilibrium_vectors(
+          tau0, dx, dz, z_max, nz, pre_eq_ptr->e_, pre_eq_ptr->P_,
+          pre_eq_ptr->utau_, pre_eq_ptr->ux_, pre_eq_ptr->uy_,
+          pre_eq_ptr->ueta_, pre_eq_ptr->pi00_, pre_eq_ptr->pi01_,
+          pre_eq_ptr->pi02_, pre_eq_ptr->pi03_, pre_eq_ptr->pi11_,
+          pre_eq_ptr->pi12_, pre_eq_ptr->pi13_, pre_eq_ptr->pi22_,
+          pre_eq_ptr->pi23_, pre_eq_ptr->pi33_, pre_eq_ptr->bulk_Pi_);
+    }
   }
   // The jet source needs the hydro time step whatever the initial condition:
   // it sets the droplet pruning window (HydroSourceJETSCAPE::
