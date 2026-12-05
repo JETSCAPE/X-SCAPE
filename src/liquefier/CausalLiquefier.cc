@@ -177,6 +177,24 @@ void CausalLiquefier::smearing_kernel(
 
   double win_lo, win_hi;
   deposit_window(tau, win_lo, win_hi);
+  if (boost_invariant()) {
+    // 2D: the kernel integrated over eta_s (see kernel_2d()); the Bjorken
+    // frame only (on_hydro_grid() checks it)
+    if (!(win_lo <= tau_drop + tau_delay && win_hi > tau_drop + tau_delay))
+      return;
+    const double ddx = x - x_drop[1], ddy = y - x_drop[2];
+    double a, c;
+    lookup_2d(*kernel_2d_table(tau, tau_drop), std::sqrt(ddx * ddx + ddy * ddy),
+              a, c);
+    if (a == 0.0 && c == 0.0)
+      return;
+    const double eta_d = std::isfinite(eta_drop) ? eta_drop : 0.0;
+    jmu[0] = c * get_ptau(p_drop[0], p_drop[3], eta_d);
+    jmu[1] = a * p_drop[1];
+    jmu[2] = a * p_drop[2];
+    jmu[3] = 0.0;
+    return;
+  }
   if (win_lo <= tau_drop + tau_delay && win_hi > tau_drop + tau_delay) {
     const double eta_k = eta - eta_kernel_shift;  // eta in the Bjorken frame
     double t = get_t(
@@ -423,6 +441,210 @@ double CausalLiquefier::query_time(double tau, double dtau_in, int k) const {
 // For debug, Change tau_delay
 void CausalLiquefier::set_t_delay(double new_tau_delay) {
   tau_delay = new_tau_delay;
+  std::lock_guard<std::mutex> lock(tables_mutex_);
+  tables_2d_.clear();
+}
+
+// ── 2D mode ────────────────────────────────────────────────────────────────
+namespace {
+// Gauss-Legendre nodes and weights on [-1, 1]
+struct GaussLegendre {
+  std::vector<double> x, w;
+  explicit GaussLegendre(int n) : x(n), w(n) {
+    for (int i = 0; i < n; i++) {
+      double z = cos(M_PI * (i + 0.75) / (n + 0.5)), dp = 1.0;
+      for (int it = 0; it < 100; it++) {
+        double p0 = 1.0, p1 = z;
+        for (int k = 2; k <= n; k++) {
+          const double p2 = ((2 * k - 1) * z * p1 - (k - 1) * p0) / k;
+          p0 = p1;
+          p1 = p2;
+        }
+        dp = n * (z * p1 - p0) / (z * z - 1.0);
+        const double dz = p1 / dp;
+        z -= dz;
+        if (std::abs(dz) < 1e-15)
+          break;
+      }
+      x[i] = z;
+      w[i] = 2.0 / ((1.0 - z * z) * dp * dp);
+    }
+  }
+};
+const GaussLegendre &gl_smooth() {
+  static const GaussLegendre g(64);
+  return g;
+}
+const GaussLegendre &gl_front() {
+  static const GaussLegendre g(32);
+  return g;
+}
+}  // namespace
+
+void CausalLiquefier::kernel_2d(double tau, double tau_d, double rho, double &a,
+                                double &c) const {
+  a = c = 0.0;
+  if (!(tau > tau_d) || !(tau_d >= 0.0))
+    return;
+  // f > 0 inside the causal cone r < c_diff dt, at eta' (even, decreasing in
+  // |eta'| where it is positive since rho < tau)
+  auto f = [&](double e) {
+    const double sh = sinh(e);
+    return c_diff * (tau * cosh(e) - tau_d) -
+           sqrt(rho * rho + tau * tau * sh * sh);
+  };
+  if (!(f(0.0) > 0.0))
+    return;
+  auto bisect = [](auto &&g, double lo, double hi) {
+    for (int it = 0; it < 80; it++) {
+      const double mid = 0.5 * (lo + hi);
+      if (g(mid) > 0.0)
+        lo = mid;
+      else
+        hi = mid;
+    }
+    return 0.5 * (lo + hi);
+  };
+  double hi = 0.05;
+  while (f(hi) > 0.0 && hi < 30.0)
+    hi *= 2.0;
+  const double e1 = bisect(f, 0.0, hi);
+  // the wave front's shell: c_diff dt - r_w <= r < c_diff dt
+  auto h = [&](double e) {
+    const double dt = tau * cosh(e) - tau_d;
+    return f(e) - std::min(width_delta, c_diff * dt);
+  };
+  const double e0 = h(0.0) > 0.0 ? bisect(h, 0.0, e1) : 0.0;
+
+  // n.j at eta' (per unit Cartesian volume and time, / dtau as in 3D), from
+  // the smooth part or the wave front
+  auto jtau = [&](double e, bool front) {
+    const double ch = cosh(e), sh = sinh(e);
+    const double dt = tau * ch - tau_d;
+    const double z = tau * sh;
+    const double r = sqrt(rho * rho + z * z);
+    const double damp = dumping(dt);
+    const double rh = damp * (front ? rho_delta(dt, r) : rho_smooth(dt, r));
+    const double jr = damp * (front ? j_delta(dt, r) : j_smooth(dt, r));
+    const double jz = r > DBL_MIN ? (z / r) * jr : 0.0;
+    return (rh * ch - jz * sh) / dtau;
+  };
+  double sa = 0.0, sc = 0.0;
+  {
+    const auto &g = gl_smooth();
+    const double half = 0.5 * e1;
+    for (std::size_t i = 0; i < g.x.size(); i++) {
+      const double e = half * (g.x[i] + 1.0);
+      const double v = g.w[i] * half * jtau(e, false);
+      sa += v;
+      sc += v * cosh(e);
+    }
+  }
+  if (e1 > e0) {
+    const auto &g = gl_front();
+    const double half = 0.5 * (e1 - e0);
+    for (std::size_t i = 0; i < g.x.size(); i++) {
+      const double e = e0 + half * (g.x[i] + 1.0);
+      const double v = g.w[i] * half * jtau(e, true);
+      sa += v;
+      sc += v * cosh(e);
+    }
+  }
+  a = 2.0 * sa;  // eta' < 0 alike
+  c = 2.0 * sc;
+}
+
+std::shared_ptr<const CausalLiquefier::Table2D>
+CausalLiquefier::kernel_2d_table(double tau, double tau_d) const {
+  const auto key =
+      std::make_pair(std::llround(tau * 1e6), std::llround(tau_d * 1e6));
+  {
+    std::lock_guard<std::mutex> lock(tables_mutex_);
+    auto it = tables_2d_.find(key);
+    if (it != tables_2d_.end())
+      return it->second;
+  }
+  auto t = std::make_shared<Table2D>();
+  t->tau = tau;
+  t->tau_d = tau_d;
+  t->rho_max = (tau > tau_d) ? c_diff * (tau - tau_d) : 0.0;
+  const int n = n_rho_2d_;
+  t->drho = t->rho_max / n;
+  t->a.assign(n, 0.0);
+  t->c.assign(n, 0.0);
+  if (t->rho_max > 0.0) {
+    for (int i = 0; i < n; i++)
+      kernel_2d(tau, tau_d, (i + 0.5) * t->drho, t->a[i], t->c[i]);
+  }
+  std::lock_guard<std::mutex> lock(tables_mutex_);
+  auto res = tables_2d_.emplace(key, t);
+  return res.first->second;
+}
+
+void CausalLiquefier::lookup_2d(const Table2D &t, double rho, double &a,
+                                double &c) {
+  a = c = 0.0;
+  const int n = static_cast<int>(t.a.size());
+  if (n == 0 || !(rho < t.rho_max))
+    return;
+  const double u = rho / t.drho - 0.5;  // in units of the nodes
+  if (u <= 0.0) {
+    a = t.a[0];
+    c = t.c[0];
+    return;
+  }
+  const int i = static_cast<int>(u);
+  const double f = u - i;
+  if (i >= n - 1) {
+    // between the last node (u = n - 1) and rho_max (u = n - 1/2), where the
+    // kernel's eta' range closes: linearly to 0
+    const double s = std::max(0.0, 1.0 - 2.0 * (u - (n - 1)));
+    a = t.a[n - 1] * s;
+    c = t.c[n - 1] * s;
+    return;
+  }
+  a = (1.0 - f) * t.a[i] + f * t.a[i + 1];
+  c = (1.0 - f) * t.c[i] + f * t.c[i + 1];
+}
+
+int CausalLiquefier::get_n_tables_2d() const {
+  std::lock_guard<std::mutex> lock(tables_mutex_);
+  return static_cast<int>(tables_2d_.size());
+}
+
+void CausalLiquefier::on_hydro_grid() {
+  if (boost_invariant() && frame_ != Frame::BJORKEN) {
+    JSWARN << "<CausalLiquefier><frame> is " << get_frame()
+           << ": a 2+1D (boost-invariant) hydro needs the Bjorken frame, in "
+              "which the kernel integrated over eta_s does not depend on the "
+              "droplet's rapidity.";
+    exit(1);
+  }
+  if (boost_invariant())
+    JSINFO << "<CausalLiquefier> 2D mode: each droplet deposits its kernel "
+              "integrated over eta_s (per unit eta_s), J^eta = 0, "
+           << n_rho_2d_ << " radial nodes per (tau, tau_d)";
+}
+
+double CausalLiquefier::flux_density_2d(Jetscape::real tau, Jetscape::real x,
+                                        Jetscape::real y,
+                                        const Droplet &unit) const {
+  const auto xd = unit.get_xmu();
+  double win_lo, win_hi;
+  deposit_window(tau, win_lo, win_hi);
+  if (!(win_lo <= xd[0] + tau_delay && win_hi > xd[0] + tau_delay))
+    return 0.0;
+  const double ddx = x - xd[1], ddy = y - xd[2];
+  double a, c;
+  lookup_2d(*kernel_2d_table(tau, xd[0]), std::sqrt(ddx * ddx + ddy * ddy), a,
+            c);
+  return a;
+}
+
+void CausalLiquefier::ClearTask() {
+  LiquefierBase::ClearTask();
+  std::lock_guard<std::mutex> lock(tables_mutex_);
+  tables_2d_.clear();
 }
 
 };  // namespace Jetscape

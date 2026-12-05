@@ -172,6 +172,7 @@ void MpiMusic::InitializeHydro(Parameter parameter_list) {
   store_evolution_ = store_evolution != 0;
 
   ReadRestartSettings();
+  ReadDropletWeight();
 
   // Slim framework copy of the evolution: e, s, T, vx, vy, vz only. See
   // <slim_bulk_info> and PassHydroEvolutionHistoryToFramework.
@@ -606,6 +607,12 @@ int MpiMusic::InitializeHydroEnergyProfile() {
     grid.x_min = -0.5 * grid.nx * grid.dx;
     grid.y_min = -0.5 * grid.ny * grid.dy;
     grid.eta_min = -0.5 * grid.neta * grid.deta;
+    if (nz == 1) {
+      // 2+1D: the source is per unit eta_s (the liquefier's 2D mode)
+      grid.boost_invariant = true;
+      grid.deta = 1.0;
+      grid.eta_min = 0.0;
+    }
     hydro_source_terms_ptr->set_hydro_grid(grid);
   }
 
@@ -806,6 +813,14 @@ void MpiMusic::EvolveHydro() {
           hydro_source_terms_ptr->liquefier_normalization_summary();
       if (!s.empty())
         JSINFO << "Jet source: " << s;
+      const auto &w = hydro_source_terms_ptr->get_droplet_weight();
+      if (!w.trivial()) {
+        const auto &st = hydro_source_terms_ptr->get_droplet_eta_stats();
+        JSINFO << "Jet source " << GetId() << ": droplet weight " << w.name()
+               << " about eta_c = " << w.eta_c << " (droplets: " << st.n << ", "
+               << st.sum_e << " GeV, mean eta " << st.eta_mean << ", var "
+               << st.eta_var << ")";
+      }
     }
   }
 
@@ -814,10 +829,10 @@ void MpiMusic::EvolveHydro() {
     // FastRootBulkWriter. Publish the grid metadata (cheap scalars) but do NOT
     // build bulk_info.data (the per-cell framework AoS copy). Overrides
     // ensure_MusicWrapper_output.
-    SetHydroGridInfo();
-    // The native store holds hydro steps only. With pre-equilibrium evolution
-    // in memory SetHydroGridInfo() keeps the combined pre-eq + hydro tau axis
-    // (tau_min = pre-eq start), which would mislabel it, so always use MUSIC's.
+    // The native store holds hydro steps only: MUSIC's tau axis, not the
+    // combined pre-eq + hydro history (whose tau_min and dtau a leg that keeps
+    // its native store never sets, so its check reported garbage).
+    SetHydroGridInfo(false);
     bulk_info.tau_min = music_hydro_ptr->get_hydro_tau0();
     bulk_info.dtau = music_hydro_ptr->get_hydro_dtau();
     bulk_info.ntau = music_hydro_ptr->get_ntau();
@@ -923,6 +938,53 @@ int MpiMusic::ReadOwnMusicBlockInt(const char *tag) const {
   if (value == nullptr || value->GetText() == nullptr)
     return -1;
   return std::atoi(value->GetText());
+}
+
+bool MpiMusic::set_droplet_weight(const std::string &name,
+                                  const std::string &eta_c) {
+  DropletWeight w;
+  if (!DropletWeight::parse(name, w))
+    return false;
+  std::string ec = eta_c;
+  ec.erase(0, ec.find_first_not_of(" \t\n\r"));
+  ec.erase(ec.find_last_not_of(" \t\n\r") + 1);
+  double fixed = 0.0;
+  const bool from_event = ec.empty() || ec == "event";
+  if (!from_event) {
+    try {
+      std::size_t pos = 0;
+      fixed = std::stod(ec, &pos);
+      if (pos != ec.size())
+        return false;
+    } catch (...) {
+      return false;
+    }
+  }
+  hydro_source_terms_ptr->set_droplet_weight(w, from_event, fixed);
+  if (!w.trivial())
+    JSINFO << "MUSIC " << GetId() << ": droplet weight " << w.name()
+           << " in u = eta_d - eta_c, eta_c "
+           << (from_event ? std::string("the event's droplet mean")
+                          : std::to_string(fixed));
+  return true;
+}
+
+// <droplet_weight> and <droplet_weight_eta_c>, only in the instance's own
+// block (a first-block default would weight the background's ... nothing, but
+// every jet leg alike).
+void MpiMusic::ReadDropletWeight() {
+  const std::string name = TrimmedText(OwnMusicBlockElement("droplet_weight"));
+  const std::string eta_c =
+      TrimmedText(OwnMusicBlockElement("droplet_weight_eta_c"));
+  if (name.empty() && eta_c.empty())
+    return;
+  if (!set_droplet_weight(name, eta_c)) {
+    JSWARN << "MUSIC " << GetId() << ": <droplet_weight> '" << name
+           << "' / <droplet_weight_eta_c> '" << eta_c
+           << "' not understood (weights: 1, eta, eta+, eta-, etaN, etaN+, "
+              "etaN-; eta_c: event or a number)";
+    exit(1);
+  }
 }
 
 // <restart_from> and <checkpoint_tau>, both only in an instance's own block
@@ -1116,7 +1178,7 @@ void MpiMusic::SetPreEqGridInfo() {
          << " fm/c, dtau = " << bulk_info.dtau << " fm/c.";
 }
 
-void MpiMusic::SetHydroGridInfo() {
+void MpiMusic::SetHydroGridInfo(bool with_history) {
   bulk_info.neta = music_hydro_ptr->get_neta();
   bulk_info.nx = music_hydro_ptr->get_nx();
   bulk_info.ny = music_hydro_ptr->get_nx();
@@ -1130,7 +1192,7 @@ void MpiMusic::SetHydroGridInfo() {
   bulk_info.boost_invariant = music_hydro_ptr->is_boost_invariant();
 
   history_info_.clear();
-  if (flag_preEq_output_evo_to_memory == 0) {
+  if (flag_preEq_output_evo_to_memory == 0 || !with_history) {
     bulk_info.tau_min = music_hydro_ptr->get_hydro_tau0();
     bulk_info.dtau = music_hydro_ptr->get_hydro_dtau();
     bulk_info.ntau = music_hydro_ptr->get_ntau();

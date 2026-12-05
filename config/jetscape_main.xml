@@ -706,6 +706,16 @@
            off. -->
       <restart_from> none </restart_from>
       <checkpoint_tau> 0 </checkpoint_tau>
+      <!-- The 2+1D wake's moment legs (a jet leg with AddLiquefier, on a 2+1D
+           MUSIC, where the liquefier deposits each droplet integrated over
+           eta_s): the leg receives each droplet times a weight in
+           u = eta_d - eta_c: 1 (none, the default), eta (u), eta+ (u where
+           u > 0, else 0), eta- (-u where u < 0, else 0), etaN, etaN+, etaN-
+           (the N-th power).  eta_c: event (the energy-weighted mean rapidity
+           of the event's droplets, all known when a two-stage jet leg runs)
+           or a number.  Read only from an instance's own block. -->
+      <droplet_weight> 1 </droplet_weight>
+      <droplet_weight_eta_c> event </droplet_weight_eta_c>
       <!-- 1: hand the evolution to the framework (bulk_info, for jet energy loss)
            as a slim copy: e, s, T, vx, vy, vz only, 24 instead of 112 bytes per
            cell. P, pi^{mu nu}, Pi, the mu's and qgp_fraction then read as zero,
@@ -1071,6 +1081,11 @@
       <!-- N > 0: also hand over the undecayed hadrons of the first N samples
            (compact output only), for an afterburner run later -->
       <keep_primaries>0</keep_primaries>
+      <!-- 1: decay products start at their primary's production point
+           instead of the decay vertex (momenta unchanged): atanh(z / t) of
+           every hadron is the eta_s of its emitting cell (2+1D moment legs,
+           boost-invariant sampling) -->
+      <decay_vertex_at_production>0</decay_vertex_at_production>
       <!-- 1: random numbers addressed by the cell (blocks of quantized
            tau, x, y, eta), so two surfaces that agree in a region give the
            same hadrons there and their difference is less noisy; 0: the

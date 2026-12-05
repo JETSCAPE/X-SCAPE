@@ -46,6 +46,15 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
   // on the cells MUSIC samples it at (LiquefierBase::normalize_active_droplets)
   HydroGrid hydro_grid_;
   double last_tau_ = -1.0;  // the previous step's tau, to notice a new dtau
+  // the weight of each droplet in its rapidity (a 2+1D moment leg; trivial:
+  // every droplet whole), and whether its eta_c is the event's droplet mean
+  DropletWeight droplet_weight_;
+  bool eta_c_from_event_ = true;
+  double eta_c_fixed_ = 0.0;
+  DropletEtaStats eta_stats_;  // the droplets' at the last step
+  const DropletWeight *weight_or_null() const {
+    return droplet_weight_.trivial() ? nullptr : &droplet_weight_;
+  }
 
  public:
   HydroSourceJETSCAPE() = default;
@@ -65,6 +74,22 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
     liquefier_ptr = new_liquefier;
     liquefier_step_.reset();
   }
+
+  //! This instance receives each droplet times w(eta_d) (DropletWeight), u =
+  //! eta_d - eta_c.  eta_c: the energy-weighted mean rapidity of the event's
+  //! droplets at each step (from_event; they are all known when a two-stage
+  //! jet leg runs), or eta_c_fixed.
+  void set_droplet_weight(const DropletWeight &w, bool eta_c_from_event,
+                          double eta_c_fixed = 0.0) {
+    droplet_weight_ = w;
+    eta_c_from_event_ = eta_c_from_event;
+    eta_c_fixed_ = eta_c_fixed;
+    droplet_weight_.eta_c = eta_c_from_event ? 0.0 : eta_c_fixed;
+  }
+  const DropletWeight &get_droplet_weight() const { return droplet_weight_; }
+  bool get_eta_c_from_event() const { return eta_c_from_event_; }
+  //! the droplets' rapidity statistics at the last step (n = 0: none yet)
+  const DropletEtaStats &get_droplet_eta_stats() const { return eta_stats_; }
 
   //! Called by MUSIC once per time step, before its Runge-Kutta substeps
   //! (query times tau and tau + dtau). A CausalLiquefier droplet deposits only
@@ -108,6 +133,10 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
         pruning_step_ = tau_local - last_tau_;
       }
       last_tau_ = tau_local;
+      eta_stats_ = liquefier_step_->droplet_eta_stats();
+      if (!droplet_weight_.trivial())
+        droplet_weight_.eta_c =
+            eta_c_from_event_ ? eta_stats_.eta_mean : eta_c_fixed_;
       liquefier_step_->prepare_active_droplets(tau_local - pruning_step_,
                                                tau_local + 2. * pruning_step_);
       if (hydro_grid_.valid()) {
@@ -231,9 +260,11 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
     if (!weak_ptr_is_uninitialized(liquefier_ptr)) {
       std::array<Jetscape::real, 4> jmu_tmp = {0.0};
       if (liquefier_step_) {
-        liquefier_step_->get_source(tau, x, y, eta_s, jmu_tmp);
+        liquefier_step_->get_source(tau, x, y, eta_s, jmu_tmp,
+                                    weight_or_null());
       } else {
-        liquefier_ptr.lock()->get_source(tau, x, y, eta_s, jmu_tmp);
+        liquefier_ptr.lock()->get_source(tau, x, y, eta_s, jmu_tmp,
+                                         weight_or_null());
       }
       for (int i = 0; i < 4; i++) {
         j_mu[i] =
@@ -276,10 +307,11 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
       return true;  // no source
     std::vector<Jetscape::real> jmu_tmp;
     if (liquefier_step_) {
-      liquefier_step_->get_source_on_grid(tau, x, y, eta_s, cells, jmu_tmp);
+      liquefier_step_->get_source_on_grid(tau, x, y, eta_s, cells, jmu_tmp,
+                                          weight_or_null());
     } else {
-      liquefier_ptr.lock()->get_source_on_grid(tau, x, y, eta_s, cells,
-                                               jmu_tmp);
+      liquefier_ptr.lock()->get_source_on_grid(tau, x, y, eta_s, cells, jmu_tmp,
+                                               weight_or_null());
     }
     j_mu.resize(jmu_tmp.size());
     for (std::size_t i = 0; i < jmu_tmp.size(); i++) {
@@ -376,7 +408,9 @@ class MpiMusic : public FluidDynamics {
                           std::unique_ptr<FluidCellInfo> &fluid_cell_info_ptr);
 
   void SetPreEqGridInfo();
-  void SetHydroGridInfo();
+  //! with_history false: MUSIC's own tau axis only, no combined
+  //! pre-equilibrium + hydro history (a leg that keeps its native store)
+  void SetHydroGridInfo(bool with_history = true);
 
   void PassPreEqEvolutionHistoryToFramework();
   void PassHydroEvolutionHistoryToFramework();
@@ -472,6 +506,28 @@ class MpiMusic : public FluidDynamics {
     restart_from_id_.clear();
   }
   MpiMusic *get_restart_from() const { return restart_from_; }
+
+  // The 2+1D moment legs: this instance's jet source weights each droplet by
+  // a power of eta_d - eta_c (DropletWeight::parse: "1", "eta+", "eta-",
+  // "eta2", ...); eta_c "event" (the energy-weighted mean rapidity of the
+  // event's droplets) or a number.  From XML: <droplet_weight> and
+  // <droplet_weight_eta_c> in the instance's own <Hydro><MUSIC> block.
+  // Returns false (and changes nothing) for a name parse() does not know.
+  bool set_droplet_weight(const std::string &name,
+                          const std::string &eta_c = "event");
+  std::string get_droplet_weight() const {
+    return hydro_source_terms_ptr->get_droplet_weight().name();
+  }
+  //! the eta_c of the last step ("event": the droplets' mean then)
+  double get_droplet_weight_eta_c() const {
+    return hydro_source_terms_ptr->get_droplet_weight().eta_c;
+  }
+  //! the droplets' energy-weighted rapidity statistics at this instance's
+  //! last step: (n, sum E, mean eta_d, var eta_d)
+  std::array<double, 4> get_droplet_eta_stats() const {
+    const auto &st = hydro_source_terms_ptr->get_droplet_eta_stats();
+    return {static_cast<double>(st.n), st.sum_e, st.eta_mean, st.eta_var};
+  }
   // what the last evolution did with set_restart_from ("" if not set)
   const std::string &get_restart_status() const { return restart_status_; }
 
@@ -563,6 +619,7 @@ class MpiMusic : public FluidDynamics {
   tinyxml2::XMLElement *OwnMusicBlockElement(const char *tag) const;
   int ReadOwnMusicBlockInt(const char *tag) const;
   void ReadRestartSettings();
+  void ReadDropletWeight();
   double CheckpointTauForMusic();
   void ResolveRestartFrom();
   void ApplyFreezeOutSurface();

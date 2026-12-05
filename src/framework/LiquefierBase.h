@@ -22,6 +22,7 @@
 #include "FluidCellInfo.h"
 
 #include <array>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -123,18 +124,115 @@ class Droplet {
  * liquefier can normalize each droplet on exactly the cells it is sampled at
  * (see LiquefierBase::normalize_active_droplets()).
  */
+/// boost_invariant: a 2+1D hydro (one eta cell).  Its source is per unit
+/// eta_s: the liquefier then deposits each droplet's kernel integrated over
+/// eta_s (CausalLiquefier's 2D mode), neta = 1, deta = 1 and eta_min = 0 by
+/// convention, and the cells' eta is not looked at.
 struct HydroGrid {
   int nx = 0, ny = 0, neta = 0;
   double x_min = 0., y_min = 0., eta_min = 0.;
   double dx = 0., dy = 0., deta = 0.;
+  bool boost_invariant = false;
   bool valid() const {
+    if (boost_invariant)
+      return nx > 0 && ny > 0 && neta == 1 && dx > 0. && dy > 0.;
     return nx > 0 && ny > 0 && neta > 1 && dx > 0. && dy > 0. && deta > 0.;
   }
   bool operator==(const HydroGrid &o) const {
     return nx == o.nx && ny == o.ny && neta == o.neta && x_min == o.x_min &&
            y_min == o.y_min && eta_min == o.eta_min && dx == o.dx &&
-           dy == o.dy && deta == o.deta;
+           dy == o.dy && deta == o.deta && boost_invariant == o.boost_invariant;
   }
+};
+
+/// Defined since a hydro instance can weight the droplets it receives by a
+/// power of their rapidity (DropletWeight; the 2+1D moment legs) and
+/// HydroGrid has boost_invariant (the liquefier's 2D mode).
+#define XSCAPE_LIQUEFIER_DROPLET_WEIGHT 1
+
+/**
+ * @brief A weight per droplet in its rapidity eta_d, for the moment legs of
+ * the 2+1D wake: the hydro instance that holds it receives each droplet's
+ * source times w(eta_d), with u = eta_d - eta_c,
+ *   side  0: u^power                     (power 0: 1, every droplet whole)
+ *   side +1: u^power where u > 0, else 0
+ *   side -1: (-u)^power where u < 0, else 0
+ * so that every weight is >= 0 except an odd power with side 0.
+ */
+struct DropletWeight {
+  int power = 0;
+  int side = 0;
+  double eta_c = 0.0;
+  bool trivial() const { return power == 0 && side == 0; }
+  double operator()(double eta_d) const {
+    if (!std::isfinite(eta_d))
+      eta_d = 0.0;  // a droplet at the vertex (tau = 0): eta 0, as deposited
+    double u = eta_d - eta_c;
+    if (side > 0 && !(u > 0.0))
+      return 0.0;
+    if (side < 0) {
+      if (!(u < 0.0))
+        return 0.0;
+      u = -u;
+    }
+    double w = 1.0;
+    for (int k = 0; k < power; k++)
+      w *= u;
+    return w;
+  }
+  /// "1", "eta+", "eta-", "eta2", "eta3+", ... (see parse()).
+  std::string name() const {
+    if (trivial())
+      return "1";
+    std::string s = "eta";
+    if (power != 1)
+      s += std::to_string(power);
+    if (side > 0)
+      s += "+";
+    if (side < 0)
+      s += "-";
+    return s;
+  }
+  /// From "1" (or empty), "eta" / "eta1" (u), "eta+" / "eta-" (u > 0 / u < 0
+  /// only, |u|), "etaN", "etaN+", "etaN-".  false: not one of these.
+  static bool parse(const std::string &text, DropletWeight &w) {
+    std::string t;
+    for (char c : text)
+      if (c != ' ' && c != '\t' && c != '\n' && c != '\r')
+        t += c;
+    w = DropletWeight();
+    if (t.empty() || t == "1")
+      return true;
+    if (t.compare(0, 3, "eta") != 0)
+      return false;
+    std::size_t i = 3;
+    int n = 0;
+    bool digits = false;
+    while (i < t.size() && t[i] >= '0' && t[i] <= '9') {
+      n = 10 * n + (t[i] - '0');
+      digits = true;
+      i++;
+    }
+    w.power = digits ? n : 1;
+    if (i < t.size() && (t[i] == '+' || t[i] == '-')) {
+      w.side = t[i] == '+' ? 1 : -1;
+      i++;
+    }
+    if (i != t.size() || w.power < 0 || w.power > 8 ||
+        (w.power == 0 && w.side != 0))
+      return false;
+    return true;
+  }
+};
+
+/// Energy-weighted rapidity statistics of an event's droplets (those with
+/// E > 0): their number and energy, the mean eta_d (the moment legs' eta_c)
+/// and its variance.
+struct DropletEtaStats {
+  int n = 0;
+  double sum_e = 0.0;
+  double eta_mean = 0.0;
+  double eta_var = 0.0;
 };
 
 class LiquefierBase {
@@ -165,6 +263,17 @@ class LiquefierBase {
   bool in_light_cone(Jetscape::real tau, Jetscape::real x, Jetscape::real y,
                      Jetscape::real eta, const Droplet &drop_i) const;
   void reset_normalization();
+  /// sampled_flux() on a boost-invariant grid
+  double sampled_flux_2d(const Droplet &drop_i, double tau, double dtau,
+                         double *tau_q_out) const;
+  /// A point deposit's source (tau-eta components, per unit tau dtau dx dy
+  /// deta; in 2D per unit tau dtau dx dy with J^eta = 0) times w_drop, the
+  /// droplet's weight; the caller checks that the cell is the deposit's.
+  void point_deposit_source(const PointDeposit &pd, double w_drop,
+                            double out[4]) const;
+  /// whether a cell centre is a point deposit's cell
+  bool point_deposit_cell(const PointDeposit &pd, Jetscape::real x,
+                          Jetscape::real y, Jetscape::real eta) const;
   /// Indices into dropletlist of the droplets that can contribute to a query
   /// time in [active_tau_lo_, active_tau_hi_]; see prepare_active_droplets().
   /// An empty window (lo > hi) means not prepared: get_source() then loops
@@ -209,9 +318,20 @@ class LiquefierBase {
   }
 
   /// The grid the hydro samples get_source() on; a different grid discards
-  /// the normalizations computed so far.
+  /// the normalizations computed so far.  A boost-invariant grid switches the
+  /// liquefier to its 2D mode (on_hydro_grid() lets a liquefier check that it
+  /// has one).
   void set_hydro_grid(const HydroGrid &grid);
   const HydroGrid &get_hydro_grid() const { return hydro_grid_; }
+  /// Whether the hydro is 2+1D (its grid is boost invariant): the source is
+  /// then per unit eta_s, the droplets' kernels integrated over eta_s.
+  bool boost_invariant() const { return hydro_grid_.boost_invariant; }
+  /// Called by set_hydro_grid() when the grid changes.
+  virtual void on_hydro_grid() {}
+
+  /// Energy-weighted rapidity statistics of the droplets in the list now (E >
+  /// 0 only), e.g. the moment legs' eta_c once the energy loss is done.
+  DropletEtaStats droplet_eta_stats() const;
 
   /// Switch the normalization on the hydro grid on or off (off: every
   /// droplet deposits what its point-sampled kernel sums to, as before).
@@ -251,6 +371,18 @@ class LiquefierBase {
    */
   double sampled_flux(const Droplet &drop_i, double tau, double dtau,
                       double *tau_q_out = nullptr) const;
+
+  /// The 2D (boost-invariant) density sampled_flux() sums for a unit-energy
+  /// droplet at rest in the lab: what the hydro receives per unit
+  /// tau dtau dx dy (per unit eta_s) as a fraction of the droplet's lab
+  /// energy.  The default takes the tau component of smearing_kernel() at
+  /// eta 0; CausalLiquefier returns its eta-integrated kernel.
+  virtual double flux_density_2d(Jetscape::real tau, Jetscape::real x,
+                                 Jetscape::real y, const Droplet &unit) const {
+    std::array<Jetscape::real, 4> j = {0.0, 0.0, 0.0, 0.0};
+    smearing_kernel(tau, x, y, 0.0, unit, j);
+    return j[0];
+  }
 
   /**
    * @brief Normalize the droplets that deposit within reach of this step.
@@ -435,7 +567,15 @@ class LiquefierBase {
   /// scaled by its normalization (see normalize_active_droplets()), plus the
   /// point deposits of droplets whose kernel misses every cell centre.
   void get_source(Jetscape::real tau, Jetscape::real x, Jetscape::real y,
-                  Jetscape::real eta, std::array<Jetscape::real, 4> &jmu) const;
+                  Jetscape::real eta,
+                  std::array<Jetscape::real, 4> &jmu) const {
+    get_source(tau, x, y, eta, jmu, nullptr);
+  }
+  /// get_source() with each droplet weighted by weight(eta_d) (a moment leg;
+  /// nullptr or a trivial weight: unweighted, bit for bit).
+  void get_source(Jetscape::real tau, Jetscape::real x, Jetscape::real y,
+                  Jetscape::real eta, std::array<Jetscape::real, 4> &jmu,
+                  const DropletWeight *weight) const;
 
   /**
    * @brief get_source() for every cell of a grid at one query time.
@@ -457,7 +597,16 @@ class LiquefierBase {
                           const std::vector<double> &y,
                           const std::vector<double> &eta,
                           std::vector<int> &cells,
-                          std::vector<Jetscape::real> &jmu) const;
+                          std::vector<Jetscape::real> &jmu) const {
+    get_source_on_grid(tau, x, y, eta, cells, jmu, nullptr);
+  }
+  /// get_source_on_grid() with the droplets weighted (see get_source()).
+  void get_source_on_grid(Jetscape::real tau, const std::vector<double> &x,
+                          const std::vector<double> &y,
+                          const std::vector<double> &eta,
+                          std::vector<int> &cells,
+                          std::vector<Jetscape::real> &jmu,
+                          const DropletWeight *weight) const;
 
   /**
    * @brief Get hadronic source term at a given space-time point.
