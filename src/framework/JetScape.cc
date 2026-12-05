@@ -460,13 +460,13 @@ void JetScape::DetermineTaskListFromXML() {
         std::string childElementName = childElement->Name();
         VERBOSE(2) << "Parsing childElement: " << childElementName;
 
-        //   - PGun
-        if (childElementName == "PGun") {
+        //   - PGun, PGunDiJet (two back-to-back objects)
+        if (childElementName == "PGun" || childElementName == "PGunDiJet") {
           auto pGun = JetScapeModuleFactory::createInstance(childElementName);
           if (pGun) {
             Add(pGun);
             JSINFO << "JetScape::DetermineTaskList() -- Hard Process: Added "
-                      "PGun to task list.";
+                   << childElementName << " to task list.";
           }
         }
         //   - PythiaGun, or with <ISR> PythiaIsrGun + the ISR chain

@@ -17,8 +17,13 @@
 
 #include "PGun.h"
 #include "JetScapeParticles.h"
+#include "JetScapeTaskSupport.h"
 #include "Pythia8/Pythia.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -56,7 +61,14 @@ void PGun::InitTask() {
   // Optional: the parton's rapidity and phi (both 0 before these existed).
   if (!GetXMLElementText({"Hard", "PGun", "rapidity"}, false).empty())
     rapidity_ = GetXMLElementDouble({"Hard", "PGun", "rapidity"});
-  if (!GetXMLElementText({"Hard", "PGun", "phi"}, false).empty())
+  std::string phi_text = GetXMLElementText({"Hard", "PGun", "phi"}, false);
+  phi_text.erase(std::remove_if(phi_text.begin(), phi_text.end(),
+                                [](unsigned char c) { return std::isspace(c); }),
+                 phi_text.end());
+  std::transform(phi_text.begin(), phi_text.end(), phi_text.begin(),
+                 [](unsigned char c) { return std::tolower(c); });
+  random_phi_ = (phi_text == "random");
+  if (!phi_text.empty() && !random_phi_)
     phi_ = GetXMLElementDouble({"Hard", "PGun", "phi"});
 
   // Optional: several (pT, rapidity) points, event i uses point i mod K.
@@ -102,8 +114,21 @@ void PGun::InitTask() {
            << " (pT, y) points (event i uses point i mod " << K
            << "):" << msg.str();
   }
-  JSINFO << "Parton Gun: rapidity = " << points_[0].second << ", phi = " << phi_
-         << ", from the origin";
+  if (random_phi_)
+    JSINFO << "Parton Gun: rapidity = " << points_[0].second
+           << ", phi random per event (seed " << JetScapeTaskSupport::GetRandomSeed()
+           << " and the event number), from the origin";
+  else
+    JSINFO << "Parton Gun: rapidity = " << points_[0].second << ", phi = " << phi_
+           << ", from the origin";
+}
+
+double PGun::RandomPhi(unsigned int seed, int event) {
+  // Its own generator, seeded with the run's seed and the event number only:
+  // independent of every other module's random numbers (and of rand()).
+  std::seed_seq seq{seed, static_cast<unsigned int>(event), 0x50477421u};
+  std::mt19937 gen(seq);
+  return std::uniform_real_distribution<double>(0.0, 2.0 * std::acos(-1.0))(gen);
 }
 
 void PGun::ExecuteTask() {
@@ -140,7 +165,9 @@ void PGun::ExecuteTask() {
 
   phi = 2.0 * PI * (rand() / maxN);  // kept: the rand() sequence stays the same
   rapidity = points_[activePoint_].second;
-  phi = phi_;
+  phi = random_phi_ ? RandomPhi(JetScapeTaskSupport::GetRandomSeed(), GetCurrentEvent())
+                    : phi_;
+  event_phi_ = phi;
 
   p[1] = pT * cos(phi);
   p[2] = pT * sin(phi);

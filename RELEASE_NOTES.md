@@ -76,6 +76,8 @@ All changes of X-SCAPE 2.1.1 are included. Fixes to code that was added after 2.
 | ISR | `<Hard><ISR>` in the XML task list builds the PythiaIsrMUSIC chain. `<JetHadronization><name>iColored`. PythiaIsrGun gets `<pTHatBins>`. The subtracted hard momentum is reported, with a warning for `Subtract_hard_momentum` other than 1. | [#164](https://github.com/JETSCAPE/X-SCAPE/pull/164) |
 | PythiaIsrGun | `<partonYMax>` / `<partonYMode>`: rapidity cut on the two hard partons. | [#165](https://github.com/JETSCAPE/X-SCAPE/pull/165) |
 | PGun | `<rapidity>` and `<phi>` of the parton (both 0 as before); `<points>`: several (pT, y) points in one run, event i takes point i mod K. | [#189](https://github.com/JETSCAPE/X-SCAPE/pull/189) |
+| PGun | `<phi>random</phi>`: a φ uniform in [0, 2π) per event, from a generator seeded with the run's seed and the event number only (event i gets the same φ in every run with that seed). | branch `pgun_random_phi` |
+| PGunDiJet (new) | Two objects back to back in φ from the origin: a dijet, or a photon (`<parID>22`) / Z (`23`, decayed isotropically to μ⁺μ⁻) and its recoil quark or gluon. `<recoil>`: `<parID>` (auto: q → q̄, g → g, a colour singlet), `<pT>` or `<xJ>`, `<dy>` (y₂ = y₁ + dy); `<points>` "pT1 y1 pT2 dy …"; `<fire>first|second` hands over one object with the kinematics of both (a linearity test; `first` reproduces PGun event by event). The photon and muons pass the energy loss and the liquefier untouched and come out of the hadronization as final particles. PGun is unchanged. | branch `pgun_random_phi` |
 
 ### Energy loss and hadronization
 
