@@ -100,6 +100,8 @@ void LiquefierBase::get_source(Jetscape::real tau, Jetscape::real x,
                                const DropletWeight *weight) const {
   jmu = {0.0, 0.0, 0.0, 0.0};
   const bool weighted = weight != nullptr && !weight->trivial();
+  // the exact moments: the weight enters the kernel (no factor w(eta_d) here)
+  const bool by_kernel = weighted && weight->needs_kernel();
   // Inside a prepared window only the droplets that can contribute there are
   // visited, in their original order; the others would add exactly zero.
   const bool pruned = (tau >= active_tau_lo_ && tau <= active_tau_hi_);
@@ -111,7 +113,7 @@ void LiquefierBase::get_source(Jetscape::real tau, Jetscape::real x,
     double norm = droplet_norm_[idx];
     if (norm == 0.0)
       continue;  // deposited as a point (below) or lost off the grid
-    if (weighted) {
+    if (weighted && !by_kernel) {
       const double w = (*weight)(drop_i.get_xmu()[3]);
       if (w == 0.0)
         continue;
@@ -119,7 +121,10 @@ void LiquefierBase::get_source(Jetscape::real tau, Jetscape::real x,
     }
     if (in_light_cone(tau, x, y, eta, drop_i)) {
       std::array<Jetscape::real, 4> jmu_i = {0.0, 0.0, 0.0, 0.0};
-      smearing_kernel(tau, x, y, eta, drop_i, jmu_i);
+      if (by_kernel)
+        smearing_kernel_weighted(tau, x, y, eta, drop_i, *weight, jmu_i);
+      else
+        smearing_kernel(tau, x, y, eta, drop_i, jmu_i);
       if (norm == 1.0) {  // not normalized: bit-identical to before
         for (int i = 0; i < 4; i++)
           jmu[i] += jmu_i[i];
@@ -134,8 +139,11 @@ void LiquefierBase::get_source(Jetscape::real tau, Jetscape::real x,
   for (const auto &pd : point_deposits_) {
     if (std::abs(tau - pd.tau_q) < 0.5 * pd.dtau &&
         point_deposit_cell(pd, x, y, eta)) {
-      const double w =
-          weighted ? (*weight)(dropletlist[pd.idx].get_xmu()[3]) : 1.0;
+      // a point has no width: the weight alone (no J^eta moment)
+      const double w = !weighted ? 1.0
+                       : weight->eta_current
+                           ? 0.0
+                           : (*weight)(dropletlist[pd.idx].get_xmu()[3]);
       if (w == 0.0)
         continue;
       double o[4];
@@ -397,6 +405,7 @@ void LiquefierBase::get_source_on_grid(Jetscape::real tau,
   cells.clear();
   jmu.clear();
   const bool weighted = weight != nullptr && !weight->trivial();
+  const bool by_kernel = weighted && weight->needs_kernel();
   const int nx = static_cast<int>(x.size());
   const int ny = static_cast<int>(y.size());
   const int neta = static_cast<int>(eta.size());
@@ -416,7 +425,7 @@ void LiquefierBase::get_source_on_grid(Jetscape::real tau,
       continue;  // deposited as a point (below) or lost off the grid
     if (!(tau >= dropletlist[idx].get_xmu()[0]))
       continue;  // in_light_cone() is false at every cell
-    if (weighted) {
+    if (weighted && !by_kernel) {
       const double w = (*weight)(dropletlist[idx].get_xmu()[3]);
       if (w == 0.0)
         continue;
@@ -430,8 +439,10 @@ void LiquefierBase::get_source_on_grid(Jetscape::real tau,
   std::vector<double> point_w;
   for (const auto &pd : point_deposits_) {
     if (std::abs(tau - pd.tau_q) < 0.5 * pd.dtau) {
-      const double w =
-          weighted ? (*weight)(dropletlist[pd.idx].get_xmu()[3]) : 1.0;
+      const double w = !weighted ? 1.0
+                       : weight->eta_current
+                           ? 0.0
+                           : (*weight)(dropletlist[pd.idx].get_xmu()[3]);
       if (w == 0.0)
         continue;
       points.push_back(&pd);
@@ -508,7 +519,11 @@ void LiquefierBase::get_source_on_grid(Jetscape::real tau,
             if (!in_light_cone(tau, x_r, y_r, eta_r, drop_i))
               continue;
             std::array<Jetscape::real, 4> jmu_i = {0.0, 0.0, 0.0, 0.0};
-            smearing_kernel(tau, x_r, y_r, eta_r, drop_i, jmu_i);
+            if (by_kernel)
+              smearing_kernel_weighted(tau, x_r, y_r, eta_r, drop_i, *weight,
+                                       jmu_i);
+            else
+              smearing_kernel(tau, x_r, y_r, eta_r, drop_i, jmu_i);
             if (jmu_i[0] == 0.0 && jmu_i[1] == 0.0 && jmu_i[2] == 0.0 &&
                 jmu_i[3] == 0.0)
               continue;

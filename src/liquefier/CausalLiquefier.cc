@@ -183,9 +183,9 @@ void CausalLiquefier::smearing_kernel(
     if (!(win_lo <= tau_drop + tau_delay && win_hi > tau_drop + tau_delay))
       return;
     const double ddx = x - x_drop[1], ddy = y - x_drop[2];
-    double a, c;
-    lookup_2d(*kernel_2d_table(tau, tau_drop), std::sqrt(ddx * ddx + ddy * ddy),
-              a, c);
+    const Kernel2D k = lookup_2d(*kernel_2d_table(tau, tau_drop),
+                                 std::sqrt(ddx * ddx + ddy * ddy));
+    const double a = k.a, c = k.c;
     if (a == 0.0 && c == 0.0)
       return;
     const double eta_d = std::isfinite(eta_drop) ? eta_drop : 0.0;
@@ -483,9 +483,17 @@ const GaussLegendre &gl_front() {
 
 void CausalLiquefier::kernel_2d(double tau, double tau_d, double rho, double &a,
                                 double &c) const {
-  a = c = 0.0;
+  const Kernel2D k = kernel_2d_moments(tau, tau_d, rho);
+  a = k.a;
+  c = k.c;
+}
+
+CausalLiquefier::Kernel2D CausalLiquefier::kernel_2d_moments(double tau,
+                                                             double tau_d,
+                                                             double rho) const {
+  Kernel2D out;
   if (!(tau > tau_d) || !(tau_d >= 0.0))
-    return;
+    return out;
   // f > 0 inside the causal cone r < c_diff dt, at eta' (even, decreasing in
   // |eta'| where it is positive since rho < tau)
   auto f = [&](double e) {
@@ -494,7 +502,7 @@ void CausalLiquefier::kernel_2d(double tau, double tau_d, double rho, double &a,
            sqrt(rho * rho + tau * tau * sh * sh);
   };
   if (!(f(0.0) > 0.0))
-    return;
+    return out;
   auto bisect = [](auto &&g, double lo, double hi) {
     for (int it = 0; it < 80; it++) {
       const double mid = 0.5 * (lo + hi);
@@ -529,15 +537,21 @@ void CausalLiquefier::kernel_2d(double tau, double tau_d, double rho, double &a,
     const double jz = r > DBL_MIN ? (z / r) * jr : 0.0;
     return (rh * ch - jz * sh) / dtau;
   };
-  double sa = 0.0, sc = 0.0;
+  double sa = 0.0, sc = 0.0, sb = 0.0, sbc = 0.0, ss = 0.0;
+  auto add = [&](double e, double v) {
+    const double ch = cosh(e);
+    sa += v;
+    sc += v * ch;
+    sb += v * e * e;
+    sbc += v * e * e * ch;
+    ss += v * e * sinh(e);
+  };
   {
     const auto &g = gl_smooth();
     const double half = 0.5 * e1;
     for (std::size_t i = 0; i < g.x.size(); i++) {
       const double e = half * (g.x[i] + 1.0);
-      const double v = g.w[i] * half * jtau(e, false);
-      sa += v;
-      sc += v * cosh(e);
+      add(e, g.w[i] * half * jtau(e, false));
     }
   }
   if (e1 > e0) {
@@ -545,13 +559,16 @@ void CausalLiquefier::kernel_2d(double tau, double tau_d, double rho, double &a,
     const double half = 0.5 * (e1 - e0);
     for (std::size_t i = 0; i < g.x.size(); i++) {
       const double e = e0 + half * (g.x[i] + 1.0);
-      const double v = g.w[i] * half * jtau(e, true);
-      sa += v;
-      sc += v * cosh(e);
+      add(e, g.w[i] * half * jtau(e, true));
     }
   }
-  a = 2.0 * sa;  // eta' < 0 alike
-  c = 2.0 * sc;
+  // eta' < 0 alike (every integrand here is even in eta')
+  out.a = 2.0 * sa;
+  out.c = 2.0 * sc;
+  out.b = 2.0 * sb;
+  out.bc = 2.0 * sbc;
+  out.s1 = 2.0 * ss;
+  return out;
 }
 
 std::shared_ptr<const CausalLiquefier::Table2D>
@@ -570,11 +587,10 @@ CausalLiquefier::kernel_2d_table(double tau, double tau_d) const {
   t->rho_max = (tau > tau_d) ? c_diff * (tau - tau_d) : 0.0;
   const int n = n_rho_2d_;
   t->drho = t->rho_max / n;
-  t->a.assign(n, 0.0);
-  t->c.assign(n, 0.0);
+  t->k.assign(n, Kernel2D());
   if (t->rho_max > 0.0) {
     for (int i = 0; i < n; i++)
-      kernel_2d(tau, tau_d, (i + 0.5) * t->drho, t->a[i], t->c[i]);
+      t->k[i] = kernel_2d_moments(tau, tau_d, (i + 0.5) * t->drho);
   }
   std::lock_guard<std::mutex> lock(tables_mutex_);
   auto res = tables_2d_.emplace(key, t);
@@ -583,28 +599,85 @@ CausalLiquefier::kernel_2d_table(double tau, double tau_d) const {
 
 void CausalLiquefier::lookup_2d(const Table2D &t, double rho, double &a,
                                 double &c) {
-  a = c = 0.0;
-  const int n = static_cast<int>(t.a.size());
+  const Kernel2D k = lookup_2d(t, rho);
+  a = k.a;
+  c = k.c;
+}
+
+CausalLiquefier::Kernel2D CausalLiquefier::lookup_2d(const Table2D &t,
+                                                     double rho) {
+  Kernel2D out;
+  const int n = static_cast<int>(t.k.size());
   if (n == 0 || !(rho < t.rho_max))
-    return;
+    return out;
+  auto mix = [](const Kernel2D &p, const Kernel2D &q, double f, double g) {
+    Kernel2D r;
+    r.a = f * p.a + g * q.a;
+    r.c = f * p.c + g * q.c;
+    r.b = f * p.b + g * q.b;
+    r.bc = f * p.bc + g * q.bc;
+    r.s1 = f * p.s1 + g * q.s1;
+    return r;
+  };
   const double u = rho / t.drho - 0.5;  // in units of the nodes
-  if (u <= 0.0) {
-    a = t.a[0];
-    c = t.c[0];
-    return;
-  }
+  if (u <= 0.0)
+    return t.k[0];
   const int i = static_cast<int>(u);
   const double f = u - i;
   if (i >= n - 1) {
     // between the last node (u = n - 1) and rho_max (u = n - 1/2), where the
     // kernel's eta' range closes: linearly to 0
     const double s = std::max(0.0, 1.0 - 2.0 * (u - (n - 1)));
-    a = t.a[n - 1] * s;
-    c = t.c[n - 1] * s;
+    return mix(t.k[n - 1], Kernel2D(), s, 0.0);
+  }
+  return mix(t.k[i], t.k[i + 1], 1.0 - f, f);
+}
+
+void CausalLiquefier::smearing_kernel_weighted(
+    Jetscape::real tau, Jetscape::real x, Jetscape::real y, Jetscape::real eta,
+    const Droplet &drop_i, const DropletWeight &w,
+    std::array<Jetscape::real, 4> &jmu) const {
+  if (!boost_invariant() || !w.needs_kernel()) {
+    LiquefierBase::smearing_kernel_weighted(tau, x, y, eta, drop_i, w, jmu);
     return;
   }
-  a = (1.0 - f) * t.a[i] + f * t.a[i + 1];
-  c = (1.0 - f) * t.c[i] + f * t.c[i + 1];
+  jmu = {0.0, 0.0, 0.0, 0.0};
+  const auto xd = drop_i.get_xmu();
+  const auto p = drop_i.get_pmu();
+  double win_lo, win_hi;
+  deposit_window(tau, win_lo, win_hi);
+  if (!(win_lo <= xd[0] + tau_delay && win_hi > xd[0] + tau_delay))
+    return;
+  const double eta_d = std::isfinite(xd[3]) ? xd[3] : 0.0;
+  const double ddx = x - xd[1], ddy = y - xd[2];
+  const Kernel2D k =
+      lookup_2d(*kernel_2d_table(tau, xd[0]), std::sqrt(ddx * ddx + ddy * ddy));
+  const double ptau = get_ptau(p[0], p[3], eta_d);
+  if (w.eta_current) {
+    // the first moment about eta_c of tau J^eta: u int J^eta (0) + int eta'
+    // tau J^eta = -p^tau(eta_d) s1
+    jmu[3] = -k.s1 * ptau;
+    return;
+  }
+  double u = eta_d - w.eta_c;
+  if (w.side > 0 && !(u > 0.0))
+    return;
+  if (w.side < 0) {
+    if (!(u < 0.0))
+      return;
+    u = -u;
+  }
+  // sum over even j of binom(p, j) u^(p - j) m_j, m_0 and m_2 (higher kernel
+  // moments are not tabulated)
+  const int n = w.power;
+  double fa = 0.0, fb = 0.0;  // the coefficients of m_0 and m_2
+  fa = std::pow(u, n);
+  if (n >= 2)
+    fb = 0.5 * n * (n - 1) * std::pow(u, n - 2);
+  jmu[0] = (fa * k.c + fb * k.bc) * ptau;
+  jmu[1] = (fa * k.a + fb * k.b) * p[1];
+  jmu[2] = (fa * k.a + fb * k.b) * p[2];
+  jmu[3] = 0.0;
 }
 
 int CausalLiquefier::get_n_tables_2d() const {
@@ -635,10 +708,9 @@ double CausalLiquefier::flux_density_2d(Jetscape::real tau, Jetscape::real x,
   if (!(win_lo <= xd[0] + tau_delay && win_hi > xd[0] + tau_delay))
     return 0.0;
   const double ddx = x - xd[1], ddy = y - xd[2];
-  double a, c;
-  lookup_2d(*kernel_2d_table(tau, xd[0]), std::sqrt(ddx * ddx + ddy * ddy), a,
-            c);
-  return a;
+  return lookup_2d(*kernel_2d_table(tau, xd[0]),
+                   std::sqrt(ddx * ddx + ddy * ddy))
+      .a;
 }
 
 void CausalLiquefier::ClearTask() {

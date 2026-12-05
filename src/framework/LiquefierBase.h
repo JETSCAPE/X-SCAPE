@@ -163,7 +163,19 @@ struct DropletWeight {
   int power = 0;
   int side = 0;
   double eta_c = 0.0;
-  bool trivial() const { return power == 0 && side == 0; }
+  //! kernel_moments: in a liquefier's 2D mode, the exact eta-moment of each
+  //! droplet's 3D source about eta_c (its kernel's own eta width included)
+  //! instead of w(eta_d) times its eta-integral; matters for power >= 2.
+  bool kernel_moments = false;
+  //! eta_current: the first moment about eta_c of the source's tau J^eta (in
+  //! J's eta component; the other components 0), for the second-moment
+  //! solver.
+  bool eta_current = false;
+  bool trivial() const { return power == 0 && side == 0 && !eta_current; }
+  //! whether the weight needs the liquefier's kernel, not only w(eta_d)
+  bool needs_kernel() const {
+    return eta_current || (kernel_moments && power >= 2);
+  }
   double operator()(double eta_d) const {
     if (!std::isfinite(eta_d))
       eta_d = 0.0;  // a droplet at the vertex (tau = 0): eta 0, as deposited
@@ -553,6 +565,23 @@ class LiquefierBase {
                                const Droplet drop_i,
                                std::array<Jetscape::real, 4> &jmu) const {
     jmu = {0, 0, 0, 0};
+  }
+
+  /// smearing_kernel() for a weighted hydro instance whose weight
+  /// needs_kernel() (see DropletWeight): the default is w(eta_d) times
+  /// smearing_kernel() (and 0 for eta_current); CausalLiquefier's 2D mode
+  /// gives the exact moments.
+  virtual void smearing_kernel_weighted(
+      Jetscape::real tau, Jetscape::real x, Jetscape::real y,
+      Jetscape::real eta, const Droplet &drop_i, const DropletWeight &w,
+      std::array<Jetscape::real, 4> &jmu) const {
+    jmu = {0, 0, 0, 0};
+    if (w.eta_current)
+      return;
+    smearing_kernel(tau, x, y, eta, drop_i, jmu);
+    const double f = w(drop_i.get_xmu()[3]);
+    for (auto &v : jmu)
+      v = static_cast<Jetscape::real>(f * v);
   }
 
   /**

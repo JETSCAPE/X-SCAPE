@@ -779,6 +779,7 @@ void MpiMusic::EvolveHydro() {
     if (restart_from_ == nullptr && !restart_from_id_.empty()) {
       ResolveRestartFrom();
     }
+    SetUpEtaMomentSolver();
 #if defined(USE_CUDA) || defined(USE_METAL)
     music_hydro_ptr->set_checkpoint_tau(CheckpointTauForMusic());
     if (restart_from_ != nullptr) {
@@ -816,6 +817,10 @@ void MpiMusic::EvolveHydro() {
       const auto &w = hydro_source_terms_ptr->get_droplet_weight();
       if (!w.trivial()) {
         const auto &st = hydro_source_terms_ptr->get_droplet_eta_stats();
+        if (auto sv = hydro_source_terms_ptr->get_eta_moment_solver())
+          JSINFO << "Jet source " << GetId() << ": second-moment solver, "
+                 << sv->steps() << " steps, max |Q| " << sv->q_max()
+                 << ", sum Q dx dy " << sv->q_total();
         JSINFO << "Jet source " << GetId() << ": droplet weight " << w.name()
                << " about eta_c = " << w.eta_c << " (droplets: " << st.n << ", "
                << st.sum_e << " GeV, mean eta " << st.eta_mean << ", var "
@@ -941,10 +946,12 @@ int MpiMusic::ReadOwnMusicBlockInt(const char *tag) const {
 }
 
 bool MpiMusic::set_droplet_weight(const std::string &name,
-                                  const std::string &eta_c) {
+                                  const std::string &eta_c,
+                                  bool kernel_moments) {
   DropletWeight w;
   if (!DropletWeight::parse(name, w))
     return false;
+  w.kernel_moments = kernel_moments;
   std::string ec = eta_c;
   ec.erase(0, ec.find_first_not_of(" \t\n\r"));
   ec.erase(ec.find_last_not_of(" \t\n\r") + 1);
@@ -965,7 +972,10 @@ bool MpiMusic::set_droplet_weight(const std::string &name,
     JSINFO << "MUSIC " << GetId() << ": droplet weight " << w.name()
            << " in u = eta_d - eta_c, eta_c "
            << (from_event ? std::string("the event's droplet mean")
-                          : std::to_string(fixed));
+                          : std::to_string(fixed))
+           << (kernel_moments && w.power >= 2
+                   ? ", the kernel's own eta moments included (2D mode)"
+                   : "");
   return true;
 }
 
@@ -976,15 +986,109 @@ void MpiMusic::ReadDropletWeight() {
   const std::string name = TrimmedText(OwnMusicBlockElement("droplet_weight"));
   const std::string eta_c =
       TrimmedText(OwnMusicBlockElement("droplet_weight_eta_c"));
+  eta_moment_leg_id_ = TrimmedText(OwnMusicBlockElement("eta_moment_leg"));
+  eta_moment_bg_id_ =
+      TrimmedText(OwnMusicBlockElement("eta_moment_background"));
+  if (eta_moment_leg_id_ == "none")
+    eta_moment_leg_id_.clear();
+  if (eta_moment_bg_id_ == "none")
+    eta_moment_bg_id_.clear();
+  if (!eta_moment_leg_id_.empty() || !eta_moment_bg_id_.empty()) {
+    if (eta_moment_leg_id_.empty() || eta_moment_bg_id_.empty()) {
+      JSWARN << "MUSIC " << GetId() << ": <eta_moment_leg> and "
+             << "<eta_moment_background> go together";
+      exit(1);
+    }
+    JSINFO << "MUSIC " << GetId() << ": second-moment solver on (leg A "
+           << eta_moment_leg_id_ << ", background " << eta_moment_bg_id_ << ")";
+  }
+  const std::string km =
+      TrimmedText(OwnMusicBlockElement("droplet_weight_kernel_moments"));
+  const bool kernel_moments = km.empty() || km != "0";
   if (name.empty() && eta_c.empty())
     return;
-  if (!set_droplet_weight(name, eta_c)) {
+  if (!set_droplet_weight(name, eta_c, kernel_moments)) {
     JSWARN << "MUSIC " << GetId() << ": <droplet_weight> '" << name
            << "' / <droplet_weight_eta_c> '" << eta_c
            << "' not understood (weights: 1, eta, eta+, eta-, etaN, etaN+, "
               "etaN-; eta_c: event or a number)";
     exit(1);
   }
+}
+
+// The second-moment solver of a 2+1D moment leg C: per evolution, leg A's
+// stored frames (store_evolution 1; read cell by cell on the common grid) and
+// the background's framework evolution give the solver its fields.
+void MpiMusic::SetUpEtaMomentSolver() {
+  if (eta_moment_leg_id_.empty()) {
+    hydro_source_terms_ptr->set_eta_moment_solver(nullptr);
+    return;
+  }
+  auto &instances = MusicInstances();
+  auto ia = instances.find(eta_moment_leg_id_);
+  auto ib = instances.find(eta_moment_bg_id_);
+  if (ia == instances.end() || ib == instances.end() || ia->second == this) {
+    JSWARN << "MUSIC " << GetId() << ": the second-moment solver's leg "
+           << eta_moment_leg_id_ << " / background " << eta_moment_bg_id_
+           << " is no other MUSIC instance";
+    exit(1);
+  }
+  MpiMusic *leg = ia->second;
+  MpiMusic *bg = ib->second;
+  MUSIC *ma = leg->music_hydro_ptr.get();
+  const int n_cells = ma->get_number_of_fluid_cells();
+  const int ntau = ma->get_ntau(), nx = ma->get_nx(), neta = ma->get_neta();
+  const auto &hg = hydro_source_terms_ptr->get_hydro_grid();
+  if (n_cells <= 0 || neta != 1 || nx != hg.nx || hg.ny != nx ||
+      static_cast<long>(ntau) * nx * nx != n_cells) {
+    JSWARN << "MUSIC " << GetId() << ": the second-moment solver needs "
+           << eta_moment_leg_id_ << "'s stored 2+1D evolution on this grid "
+           << "(store_evolution 1; cells " << n_cells << ", ntau " << ntau
+           << ", nx " << nx << ", neta " << neta << ", this grid " << hg.nx
+           << " x " << hg.ny << "): no solver this event";
+    hydro_source_terms_ptr->set_eta_moment_solver(nullptr);
+    return;
+  }
+  const double tau0 = ma->get_hydro_tau0(), dtau = ma->get_hydro_dtau();
+  EtaMomentSolver::Grid g;
+  g.nx = hg.nx;
+  g.ny = hg.ny;
+  g.x_min = hg.x_min;
+  g.y_min = hg.y_min;
+  g.dx = hg.dx;
+  g.dy = hg.dy;
+  auto solver = std::make_shared<EtaMomentSolver>();
+  auto bg_fn = [bg](double t, double x, double y, double &p, double &vx,
+                    double &vy) {
+    std::unique_ptr<FluidCellInfo> c;
+    bg->GetHydroInfo(t, x, y, 0.0, c);
+    if (!c || !(c->energy_density > 0.0))
+      return false;
+    p = c->pressure;
+    vx = c->vx;
+    vy = c->vy;
+    return true;
+  };
+  auto leg_fn = [ma, g, tau0, dtau, ntau, nx](double t, double x, double y,
+                                              double &p) {
+    const long k = std::lround((t - tau0) / dtau);
+    const long ix = std::lround((x - g.x_min) / g.dx);
+    const long iy = std::lround((y - g.y_min) / g.dy);
+    if (k < 0 || k >= ntau || ix < 0 || ix >= nx || iy < 0 || iy >= nx)
+      return false;
+    fluidCell cell;
+    ma->get_fluid_cell_with_index(static_cast<int>(iy + nx * (ix + nx * k)),
+                                  &cell);
+    p = cell.pressure;
+    return true;
+  };
+  auto src = hydro_source_terms_ptr.get();
+  auto cur_fn = [src](double tau, std::vector<double> &out) {
+    src->eta_current_on_grid(tau, out);
+  };
+  solver->configure(g, tau0, dtau, tau0 + (ntau - 1) * dtau, bg_fn, leg_fn,
+                    cur_fn);
+  hydro_source_terms_ptr->set_eta_moment_solver(solver);
 }
 
 // <restart_from> and <checkpoint_tau>, both only in an instance's own block

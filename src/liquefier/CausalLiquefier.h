@@ -170,16 +170,34 @@ class CausalLiquefier : public Jetscape::LiquefierBase {
   //! Gauss-Legendre between the exact interval ends.
   void kernel_2d(double tau, double tau_d, double rho, double &a,
                  double &c) const;
+  //! The kernel's eta'-moments at rho (per unit time, / dtau): a = int n.j,
+  //! c = int n.j cosh, b = int eta'^2 n.j, bc = int eta'^2 n.j cosh, s1 = int
+  //! eta' sinh(eta') n.j (n.j even in eta').  b and bc give the exact second
+  //! moment of the 3D source, s1 its J^eta's first moment (a droplet moving
+  //! with its eta_d: tau J^eta(eta_d + eta') = -p^tau(eta_d) sinh(eta') n.j).
+  struct Kernel2D {
+    double a = 0., c = 0., b = 0., bc = 0., s1 = 0.;
+  };
+  Kernel2D kernel_2d_moments(double tau, double tau_d, double rho) const;
   //! The radial table of A, C used for (tau, tau_d): rho at the centres
   //! (i + 1/2) rho_max / n of n_rho_2d_ cells, rho_max = c_diff (tau - tau_d).
   struct Table2D {
     double tau = 0., tau_d = 0., rho_max = 0., drho = 0.;
-    std::vector<double> a, c;
+    std::vector<Kernel2D> k;
   };
   std::shared_ptr<const Table2D> kernel_2d_table(double tau,
                                                  double tau_d) const;
   //! A, C interpolated from the table (0 beyond rho_max).
   static void lookup_2d(const Table2D &t, double rho, double &a, double &c);
+  static Kernel2D lookup_2d(const Table2D &t, double rho);
+  //! 2D mode with a DropletWeight whose needs_kernel() is set: the exact
+  //! eta-moment of the droplet's 3D source about eta_c, sum_j binom(p, j)
+  //! |u|^(p-j) m_j over the kernel's even moments m_0 (a, c) and m_2 (b, bc),
+  //! or (eta_current) the first moment of tau J^eta in jmu[3].
+  void smearing_kernel_weighted(
+      Jetscape::real tau, Jetscape::real x, Jetscape::real y,
+      Jetscape::real eta, const Droplet &drop_i, const DropletWeight &w,
+      std::array<Jetscape::real, 4> &jmu) const override;
   void set_n_rho_2d(int n) { n_rho_2d_ = std::max(8, n); }
   int get_n_rho_2d() const { return n_rho_2d_; }
   int get_n_tables_2d() const;

@@ -24,6 +24,7 @@
 #include "music.h"
 #include "hydro_source_base.h"
 #include "LiquefierBase.h"
+#include "EtaMomentSolver.h"
 #include "data_struct.h"
 #include "JetScapeConstants.h"
 #include "MakeUniqueHelper.h"
@@ -52,6 +53,10 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
   bool eta_c_from_event_ = true;
   double eta_c_fixed_ = 0.0;
   DropletEtaStats eta_stats_;  // the droplets' at the last step
+  // the second-moment solver of a 2+1D moment leg C (nullptr: none)
+  std::shared_ptr<EtaMomentSolver> eta_moment_;
+  // the cell centres MUSIC asks at, for the solver's eta-current source
+  std::vector<double> grid_x_, grid_y_;
   const DropletWeight *weight_or_null() const {
     return droplet_weight_.trivial() ? nullptr : &droplet_weight_;
   }
@@ -90,6 +95,39 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
   bool get_eta_c_from_event() const { return eta_c_from_event_; }
   //! the droplets' rapidity statistics at the last step (n = 0: none yet)
   const DropletEtaStats &get_droplet_eta_stats() const { return eta_stats_; }
+
+  //! The second-moment solver (EtaMomentSolver), advanced once per hydro
+  //! step from prepare_list_for_current_tau_frame(); its source 2 Q (1, v) /
+  //! tau^3 is added to this instance's jet source.  nullptr: none.
+  void set_eta_moment_solver(std::shared_ptr<EtaMomentSolver> s) {
+    eta_moment_ = std::move(s);
+  }
+  std::shared_ptr<EtaMomentSolver> get_eta_moment_solver() const {
+    return eta_moment_;
+  }
+  //! The eta-current moment (tau J^eta)_1 of this event's droplets on the
+  //! hydro grid at query time tau [GeV/fm^4], for the solver.
+  void eta_current_on_grid(double tau, std::vector<double> &out) const {
+    const auto &g = hydro_grid_;
+    out.assign(static_cast<std::size_t>(g.nx) * g.ny, 0.0);
+    std::shared_ptr<LiquefierBase> lq =
+        liquefier_step_ ? liquefier_step_ : liquefier_ptr.lock();
+    if (!lq || g.nx <= 0)
+      return;
+    std::vector<double> xs(g.nx), ys(g.ny), es(1, 0.0);
+    for (int i = 0; i < g.nx; i++)
+      xs[i] = g.x_min + i * g.dx;
+    for (int i = 0; i < g.ny; i++)
+      ys[i] = g.y_min + i * g.dy;
+    DropletWeight w;
+    w.eta_current = true;
+    std::vector<int> cells;
+    std::vector<Jetscape::real> jmu;
+    lq->get_source_on_grid(tau, xs, ys, es, cells, jmu, &w);
+    for (std::size_t k = 0; k < cells.size() / 3; k++)
+      out[static_cast<std::size_t>(cells[3 * k]) * g.ny + cells[3 * k + 1]] +=
+          jmu[4 * k + 3];
+  }
 
   //! Called by MUSIC once per time step, before its Runge-Kutta substeps
   //! (query times tau and tau + dtau). A CausalLiquefier droplet deposits only
@@ -144,6 +182,8 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
         liquefier_step_->normalize_active_droplets(tau_local, pruning_step_);
       }
     }
+    if (eta_moment_)
+      eta_moment_->advance(tau_local);
   }
 
   //! MUSIC's computational grid (cell centres -size/2 + i d); an invalid
@@ -152,6 +192,7 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
     hydro_grid_ = grid;
     last_tau_ = -1.0;
   }
+  const HydroGrid &get_hydro_grid() const { return hydro_grid_; }
 
   //! The liquefier's summary of this event's normalization ("" without one).
   std::string liquefier_normalization_summary() const {
@@ -172,6 +213,8 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
   bool has_active_sources_current_tau() const {
     if (!weak_ptr_is_uninitialized(hadronic_liquefier_ptr))
       return true;
+    if (eta_moment_ && eta_moment_->q_max() > 0.0)
+      return true;  // the solver's source
     if (weak_ptr_is_uninitialized(liquefier_ptr))
       return false;
     if (!liquefier_step_ || !liquefier_step_->active_droplets_prepared()) {
@@ -271,6 +314,19 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
             jmu_tmp[i] / hbarC;  // convert the unit from GeV/fm^4 to 1/fm^5
       }
     }
+    if (eta_moment_) {
+      const auto &g = eta_moment_->grid();
+      const long ix = std::lround((x - g.x_min) / g.dx);
+      const long iy = std::lround((y - g.y_min) / g.dy);
+      double jt, jx, jy;
+      if (ix >= 0 && ix < g.nx && iy >= 0 && iy < g.ny &&
+          eta_moment_->source(static_cast<int>(ix), static_cast<int>(iy), jt,
+                              jx, jy)) {
+        j_mu[0] += jt / hbarC;
+        j_mu[1] += jx / hbarC;
+        j_mu[2] += jy / hbarC;
+      }
+    }
 
     if (!weak_ptr_is_uninitialized(hadronic_liquefier_ptr)) {
       std::array<double, 4> jmu_tmp = {0.0};
@@ -316,6 +372,32 @@ class HydroSourceJETSCAPE : public HydroSourceBase {
     j_mu.resize(jmu_tmp.size());
     for (std::size_t i = 0; i < jmu_tmp.size(); i++) {
       j_mu[i] = jmu_tmp[i] / hbarC;  // from GeV/fm^4 to 1/fm^5
+    }
+    if (eta_moment_ && eta_moment_->q_max() > 0.0) {
+      // the solver's cells (the grid's, eta index 0), merged with the
+      // droplets': every cell once
+      const auto &g = eta_moment_->grid();
+      std::vector<int> where(static_cast<std::size_t>(g.nx) * g.ny, -1);
+      for (std::size_t k = 0; k < cells.size() / 3; k++)
+        where[static_cast<std::size_t>(cells[3 * k]) * g.ny +
+              cells[3 * k + 1]] = static_cast<int>(k);
+      for (int ix = 0; ix < g.nx; ix++) {
+        for (int iy = 0; iy < g.ny; iy++) {
+          double jt, jx, jy;
+          if (!eta_moment_->source(ix, iy, jt, jx, jy))
+            continue;
+          const std::size_t c = static_cast<std::size_t>(ix) * g.ny + iy;
+          int k = where[c];
+          if (k < 0) {
+            k = static_cast<int>(cells.size() / 3);
+            cells.insert(cells.end(), {ix, iy, 0});
+            j_mu.insert(j_mu.end(), {0.0, 0.0, 0.0, 0.0});
+          }
+          j_mu[4 * k + 0] += jt / hbarC;
+          j_mu[4 * k + 1] += jx / hbarC;
+          j_mu[4 * k + 2] += jy / hbarC;
+        }
+      }
     }
     return true;
   }
@@ -514,7 +596,8 @@ class MpiMusic : public FluidDynamics {
   // <droplet_weight_eta_c> in the instance's own <Hydro><MUSIC> block.
   // Returns false (and changes nothing) for a name parse() does not know.
   bool set_droplet_weight(const std::string &name,
-                          const std::string &eta_c = "event");
+                          const std::string &eta_c = "event",
+                          bool kernel_moments = true);
   std::string get_droplet_weight() const {
     return hydro_source_terms_ptr->get_droplet_weight().name();
   }
@@ -524,6 +607,21 @@ class MpiMusic : public FluidDynamics {
   }
   //! the droplets' energy-weighted rapidity statistics at this instance's
   //! last step: (n, sum E, mean eta_d, var eta_d)
+  //! The second-moment solver (2+1D moment leg C): leg A's and the
+  //! background's ids ("" for none); per evolution it reads their stored
+  //! evolution (leg A needs store_evolution 1).  Its status after the run:
+  //! (steps, max |Q|, sum Q dx dy).
+  void set_eta_moment_solver(const std::string &leg_a,
+                             const std::string &background) {
+    eta_moment_leg_id_ = leg_a;
+    eta_moment_bg_id_ = background;
+  }
+  std::array<double, 3> get_eta_moment_status() const {
+    auto s = hydro_source_terms_ptr->get_eta_moment_solver();
+    if (!s)
+      return {0.0, 0.0, 0.0};
+    return {static_cast<double>(s->steps()), s->q_max(), s->q_total()};
+  }
   std::array<double, 4> get_droplet_eta_stats() const {
     const auto &st = hydro_source_terms_ptr->get_droplet_eta_stats();
     return {static_cast<double>(st.n), st.sum_e, st.eta_mean, st.eta_var};
@@ -620,6 +718,10 @@ class MpiMusic : public FluidDynamics {
   int ReadOwnMusicBlockInt(const char *tag) const;
   void ReadRestartSettings();
   void ReadDropletWeight();
+  // <eta_moment_leg> / <eta_moment_background>: the second-moment solver's
+  // leg A and background ("" none), set up per evolution
+  std::string eta_moment_leg_id_, eta_moment_bg_id_;
+  void SetUpEtaMomentSolver();
   double CheckpointTauForMusic();
   void ResolveRestartFrom();
   void ApplyFreezeOutSurface();
