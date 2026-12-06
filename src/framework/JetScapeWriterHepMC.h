@@ -20,6 +20,7 @@
 #include <fstream>
 #include <string>
 
+#include "JetScapeHepMCConventions.h"
 #include "JetScapeWriter.h"
 #include "PartonShower.h"
 
@@ -145,26 +146,28 @@ class JetScapeWriterHepMC : public JetScapeWriter, public HepMC3::WriterAscii {
  private:
   HepMC3::GenEvent evt;
   vector<HepMC3::GenVertexPtr> vertices;
-  HepMC3::GenVertexPtr hadronizationvertex;
 
   /**
-   * @note WriteEvent needs to know whether it should overwrite final
-   * partons status to 1
+   * @note Hadron and hole vertices, hole partons and module statuses of the
+   * current event (JetScapeHepMCConventions.h). WriteEvent also asks it
+   * whether there are hadrons, to know whether final partons become status 1.
    */
-  bool hashadrons = false;
+  HepMCConventions::HadronRecord hadrons_;
 
   /**
    * @brief Casts a JetScape Vertex to a HepMC GenVertex.
    *
    * @param vtx A shared pointer to the Vertex to be cast.
    * @return A shared pointer to the corresponding HepMC GenVertex.
+   * @note Positions go from fm to the declared mm (kFmToMm).
    */
   inline HepMC3::GenVertexPtr castVtxToHepMC(
       const shared_ptr<Vertex> vtx) const {
-    double x = vtx->x_in().x();
-    double y = vtx->x_in().y();
-    double z = vtx->x_in().z();
-    double t = vtx->x_in().t();
+    const double s = HepMCConventions::kFmToMm;
+    double x = vtx->x_in().x() * s;
+    double y = vtx->x_in().y() * s;
+    double z = vtx->x_in().z() * s;
+    double t = vtx->x_in().t() * s;
     HepMC3::FourVector vtxPosition(x, y, z, t);
     // if ( t< 1e-6 ) t = 1e-6; // could do this. Exact 0 is bit quirky but
     // works for hepmc

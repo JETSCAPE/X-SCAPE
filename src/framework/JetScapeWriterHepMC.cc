@@ -20,20 +20,14 @@
  * We will follow Pythia's example of preserving as much of the internal status
  code as possible
  * Specifically:
- - beam particles. We don't have those, yet. If they ever become part of initial
-   state modules, those module writers MUST set the status to 4, all we do here
-   is respect that code (for the future).
-   However, this particle won't be a parton, so we only check that for hadrons.
-   In practice, this will probably require a revamp of the graph structure, both
-   in the framework and in here. Then, probably also use
- GenEvent::add_beam_particle()
- - decayed particle. We don't have those either yet, but it's a feature that may
-   come pretty soon.
-   Here, we use that exclusively to mean decayed unstable hadrons,
-   e.g. K0S -> pi pi
-   In this case, the module that produced the hadron list MUST ensure to set the
-   status of K0s to 2. The pions are final particles, see below.
- - Final hadrons will all be forced to status 1
+ - beam particles. We don't have those, yet. When initial-state modules provide
+   them, use GenEvent::add_beam_particle() with status 4.
+ - Hadrons (2026-12-06, JetScapeHepMCConventions.h): every hadron a module
+   hands over is final, status 1, whatever status the module gave it (Colored
+   keeps Pythia's 8x/9x, Hybrid 81x/82x, iSS 11, SMASH 27); that code is kept
+   as the particle attribute "js_status". Hole hadrons (negative pstat) get
+   status 120 on their own vertex. Decays with history (status 2, 121) come
+   from a decay step, not from the modules.
  - Partons: By default, we will accept and use any code provided by the
  framework within 11<=status<=200 and use the absolute value. Parton exceptions:
             1) If the code is not HepMC-legal (|status|<11 or >200, often 0),
@@ -41,6 +35,10 @@
  hadronization (to mimic the 1, 2 scheme) 2) If there are NO hadrons in the
  event, we assume the user would like to treat the final partons (like 11 from
  above) as final particles and assign 1
+            3) A hole parton (pstat -1) that ends a shower is status 3 when
+               the event has no hole hadrons (its hole was not hadronized, as
+               in JEWEL), else 11; it is never promoted to 1.
+ - Positions are written in mm (fm * 1e-12), the unit the event declares.
  ******************************************************************************/
 
 #include "JetScapeWriterHepMC.h"
@@ -138,15 +136,22 @@ void JetScapeWriterHepMC::WriteEvent() {
 
   VERBOSE(1) << " found " << vertices.size() << " vertices in the list";
 
+  // hole partons' statuses (3 or 11) and the js_status attributes, now that
+  // the particles are inside the event
+  hadrons_.Finish();
+
   // If there are no hadrons, promote final partons
   // The graph support of hepmc is a bit rudimentary.
   // easiest is to just check all childless particles
   // Note, one could just check for status==11,
   // but modules are allowed to assign that number to non-final partons
-  if (!hashadrons) {
+  // Hole partons (status 3) stay holes.
+  if (!hadrons_.HasHadrons()) {
     VERBOSE(1) << " found no hadrons, promoting final partons to status 1";
     for (auto p : evt.particles()) {
       if (p->children().size() == 0) {
+        if (p->status() == HepMCConventions::kHoleParton)
+          continue;
         if (p->status() != 11) {
           JSWARN << "Found a final parton with status!=11 : status="
                  << p->status() << ". This should not happen";
@@ -158,7 +163,7 @@ void JetScapeWriterHepMC::WriteEvent() {
   evt.set_event_number(GetCurrentEvent());
   write_event(evt);
   vertices.clear();
-  hadronizationvertex = 0;
+  hadrons_.Clear();
 }
 
 /**
@@ -298,6 +303,8 @@ void JetScapeWriterHepMC::Write(weak_ptr<PartonShower> ps) {
            * are no hadrons, this will be overwritten to 1
            */
           hepout->set_status(11);
+          if (HepMCConventions::IsHoleParton(in->pstat()))
+            hadrons_.AddFinalHoleParton(hepout);
           /**
            * @note Note that we do not register this particle. Since it's
            * pointing nowhere, it can never be reused.
@@ -332,6 +339,9 @@ void JetScapeWriterHepMC::Write(weak_ptr<PartonShower> ps) {
        * this will be overwritten to 1
        */
       hepout->set_status(11);
+      /// @note a hole parton gets 3 or 11 in WriteEvent (never 1)
+      if (HepMCConventions::IsHoleParton(in->pstat()))
+        hadrons_.AddFinalHoleParton(hepout);
       v->add_particle_out(hepout);
       /**
        * @note Note that we do not register this particle. Since it's pointing
@@ -351,10 +361,16 @@ void JetScapeWriterHepMC::Write(weak_ptr<PartonShower> ps) {
         }
         auto out = pShower->GetParton(*outIt);
         auto hepout = castPartonToHepMC(out);
-        if (!hepout->status()) {
-          /// @note incoming and outgoing -> status 12
-          hepout->set_status(12);
-        }
+        /**
+         * @note incoming and outgoing -> intermediate: keep a HepMC-legal
+         * code (11-200, absolute value), else 12, as for incoming edges.
+         * Codes like 1 (a recoil parton) or -1 (a hole) would otherwise mark
+         * an intermediate parton as final or write an illegal status.
+         */
+        int status = std::abs(hepout->status());
+        if (status < 11 || status > 200)
+          status = 12;
+        hepout->set_status(status);
 
         CreatedPartons[outIt->id()] = hepout;
         v->add_particle_out(hepout);
@@ -368,11 +384,11 @@ void JetScapeWriterHepMC::Write(weak_ptr<PartonShower> ps) {
 /**
  * @brief Writes a hadron to the HepMC3 format.
  *
- * This function takes a weak pointer to a Hadron object, locks it to obtain a
- * shared pointer, and writes it to the HepMC3 format. If the hadronization
- * vertex does not exist, it creates one with a dummy position and a dummy
- * mother particle. All hadrons are attached to this hadronization vertex. If
- * the hadron's status is not specified, it is set to 1 by default.
+ * Every hadron a module hands over is final: status 1, or 120 for a hole
+ * hadron (negative pstat), whatever status the module set; the module's code
+ * is kept as the attribute "js_status" (JetScapeHepMCConventions.h). Hadrons
+ * hang from one hadronization vertex, hole hadrons from a second one, each
+ * with a dummy position and a dummy mother.
  *
  * @param h A weak pointer to a Hadron object.
  */
@@ -385,39 +401,10 @@ void JetScapeWriterHepMC::Write(weak_ptr<Hadron> h) {
    * @note No clear source for most hadrons
    * Also, a graph with e.g. recombination hadrons would have loops,
    * (though the direction should still make it acyclic?)
-   * Not sure how this is supposed to be done in HepMC3
-   * Our solution: Attach all hadrons to one dedicated hadronization vertex.
-   * Future option: Have separate shower and bulk vertices?
+   * Our solution: attach all hadrons to one dedicated hadronization vertex,
+   * the hole hadrons to a second one.
    */
-
-  /// @note Create if it doesn't exist yet
-  if (!hadronizationvertex) {
-    /// @note dummy position, set it to a late time...
-    HepMC3::FourVector vtxPosition(0, 0, 0, 100);
-    hadronizationvertex = make_shared<GenVertex>(vtxPosition);
-
-    /**
-     * @note dummy mother -- could also maybe use the first/hardest shower
-     * initiator
-     */
-    HepMC3::FourVector pmom(0, 0, 0, 0);
-    make_shared<GenParticle>(pmom, 0, 0);
-    hadronizationvertex->add_particle_in(make_shared<GenParticle>(pmom, 0, 0));
-
-    vertices.push_back(hadronizationvertex);
-    hashadrons = true;
-  }
-
-  // now attach
-  auto hepmc = castHadronToHepMC(hadron);
-  if (!hepmc->status()) {
-    /**
-     * @note unless otherwise specified, all hadrons get status 1
-     * @todo TODO: Need to better account for short-lived hadrons
-     */
-    hepmc->set_status(1);
-  }
-  hadronizationvertex->add_particle_out(hepmc);
+  hadrons_.AddHadron(hadron->pstat(), castHadronToHepMC(hadron), vertices);
 }
 
 /**
@@ -429,8 +416,14 @@ void JetScapeWriterHepMC::Write(weak_ptr<Hadron> h) {
  */
 void JetScapeWriterHepMC::InitTask() {
   if (GetActive()) {
+    // optional <Writer><HepMC><module_status> 0|1 (default 1): keep each
+    // hadron's module status as the attribute "js_status"
+    if (GetXMLElement({"Writer", "HepMC", "module_status"}, false))
+      hadrons_.write_module_status =
+          GetXMLElementInt({"Writer", "HepMC", "module_status"}) != 0;
     JSINFO << "JetScape HepMC Writer initialized with output file = "
-           << GetOutputFileName();
+           << GetOutputFileName() << " (hadron module status as js_status: "
+           << (hadrons_.write_module_status ? "on" : "off") << ")";
   }
 }
 
