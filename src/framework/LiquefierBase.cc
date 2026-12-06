@@ -37,17 +37,71 @@ bool LiquefierBase::in_light_cone(Jetscape::real tau, Jetscape::real x,
                                   Jetscape::real y, Jetscape::real eta,
                                   const Droplet &drop_i) const {
   const auto x_drop = drop_i.get_xmu();
-  double ds2 = tau * tau + x_drop[0] * x_drop[0] -
-               2.0 * tau * x_drop[0] * cosh(eta - x_drop[3]) -
+  // 2D (boost invariant): the cell stands for every eta_s, the droplet's own
+  // included, where its light cone is widest
+  const double ch = hydro_grid_.boost_invariant ? 1.0 : cosh(eta - x_drop[3]);
+  double ds2 = tau * tau + x_drop[0] * x_drop[0] - 2.0 * tau * x_drop[0] * ch -
                (x - x_drop[1]) * (x - x_drop[1]) -
                (y - x_drop[2]) * (y - x_drop[2]);
   return tau >= x_drop[0] && ds2 >= 0.0;
 }
 
+bool LiquefierBase::point_deposit_cell(const PointDeposit &pd, Jetscape::real x,
+                                       Jetscape::real y,
+                                       Jetscape::real eta) const {
+  const auto &g = hydro_grid_;
+  return std::abs(x - pd.x) < 0.5 * g.dx && std::abs(y - pd.y) < 0.5 * g.dy &&
+         (g.boost_invariant || std::abs(eta - pd.eta) < 0.5 * g.deta);
+}
+
+void LiquefierBase::point_deposit_source(const PointDeposit &pd, double w_drop,
+                                         double out[4]) const {
+  // p in tau-eta components, per unit tau dtau dx dy deta: the hydro adds
+  // tau dtau dV J^mu at this query time, i.e. exactly the droplet's p^mu.  In
+  // 2D pd.eta is the droplet's rapidity, deta = 1 (per unit eta_s), J^eta 0.
+  const auto &g = hydro_grid_;
+  const auto p = dropletlist[pd.idx].get_pmu();
+  const double ch = cosh(pd.eta), sh = sinh(pd.eta);
+  double w = 1.0 / (pd.tau_q * pd.dtau * g.dx * g.dy * g.deta);
+  if (w_drop != 1.0)
+    w *= w_drop;
+  out[0] = w * (p[0] * ch - p[3] * sh);
+  out[1] = w * p[1];
+  out[2] = w * p[2];
+  out[3] = g.boost_invariant ? 0.0 : w * (p[3] * ch - p[0] * sh);
+}
+
+DropletEtaStats LiquefierBase::droplet_eta_stats() const {
+  DropletEtaStats st;
+  double se = 0., sez = 0., sez2 = 0.;
+  for (const auto &d : dropletlist) {
+    const double e = d.get_pmu()[0];
+    if (!(e > 0.0))
+      continue;
+    double eta = d.get_xmu()[3];
+    if (!std::isfinite(eta))
+      eta = 0.0;
+    st.n++;
+    se += e;
+    sez += e * eta;
+    sez2 += e * eta * eta;
+  }
+  st.sum_e = se;
+  if (se > 0.0) {
+    st.eta_mean = sez / se;
+    st.eta_var = std::max(0.0, sez2 / se - st.eta_mean * st.eta_mean);
+  }
+  return st;
+}
+
 void LiquefierBase::get_source(Jetscape::real tau, Jetscape::real x,
                                Jetscape::real y, Jetscape::real eta,
-                               std::array<Jetscape::real, 4> &jmu) const {
+                               std::array<Jetscape::real, 4> &jmu,
+                               const DropletWeight *weight) const {
   jmu = {0.0, 0.0, 0.0, 0.0};
+  const bool weighted = weight != nullptr && !weight->trivial();
+  // the exact moments: the weight enters the kernel (no factor w(eta_d) here)
+  const bool by_kernel = weighted && weight->needs_kernel();
   // Inside a prepared window only the droplets that can contribute there are
   // visited, in their original order; the others would add exactly zero.
   const bool pruned = (tau >= active_tau_lo_ && tau <= active_tau_hi_);
@@ -56,12 +110,21 @@ void LiquefierBase::get_source(Jetscape::real tau, Jetscape::real x,
   for (std::size_t k = 0; k < n_loop; k++) {
     const std::size_t idx = pruned ? active_droplets_[k] : k;
     const auto &drop_i = dropletlist[idx];
-    const double norm = droplet_norm_[idx];
+    double norm = droplet_norm_[idx];
     if (norm == 0.0)
       continue;  // deposited as a point (below) or lost off the grid
+    if (weighted && !by_kernel) {
+      const double w = (*weight)(drop_i.get_xmu()[3]);
+      if (w == 0.0)
+        continue;
+      norm *= w;
+    }
     if (in_light_cone(tau, x, y, eta, drop_i)) {
       std::array<Jetscape::real, 4> jmu_i = {0.0, 0.0, 0.0, 0.0};
-      smearing_kernel(tau, x, y, eta, drop_i, jmu_i);
+      if (by_kernel)
+        smearing_kernel_weighted(tau, x, y, eta, drop_i, *weight, jmu_i);
+      else
+        smearing_kernel(tau, x, y, eta, drop_i, jmu_i);
       if (norm == 1.0) {  // not normalized: bit-identical to before
         for (int i = 0; i < 4; i++)
           jmu[i] += jmu_i[i];
@@ -73,20 +136,20 @@ void LiquefierBase::get_source(Jetscape::real tau, Jetscape::real x,
   }
   if (point_deposits_.empty())
     return;
-  const auto &g = hydro_grid_;
   for (const auto &pd : point_deposits_) {
     if (std::abs(tau - pd.tau_q) < 0.5 * pd.dtau &&
-        std::abs(x - pd.x) < 0.5 * g.dx && std::abs(y - pd.y) < 0.5 * g.dy &&
-        std::abs(eta - pd.eta) < 0.5 * g.deta) {
-      // p in tau-eta components, per unit tau dtau dx dy deta: the hydro adds
-      // tau dtau dV J^mu at this query time, i.e. exactly the droplet's p^mu
-      const auto p = dropletlist[pd.idx].get_pmu();
-      const double ch = cosh(pd.eta), sh = sinh(pd.eta);
-      const double w = 1.0 / (pd.tau_q * pd.dtau * g.dx * g.dy * g.deta);
-      jmu[0] += static_cast<Jetscape::real>(w * (p[0] * ch - p[3] * sh));
-      jmu[1] += static_cast<Jetscape::real>(w * p[1]);
-      jmu[2] += static_cast<Jetscape::real>(w * p[2]);
-      jmu[3] += static_cast<Jetscape::real>(w * (p[3] * ch - p[0] * sh));
+        point_deposit_cell(pd, x, y, eta)) {
+      // a point has no width: the weight alone (no J^eta moment)
+      const double w = !weighted ? 1.0
+                       : weight->eta_current
+                           ? 0.0
+                           : (*weight)(dropletlist[pd.idx].get_xmu()[3]);
+      if (w == 0.0)
+        continue;
+      double o[4];
+      point_deposit_source(pd, w, o);
+      for (int i = 0; i < 4; i++)
+        jmu[i] += static_cast<Jetscape::real>(o[i]);
     }
   }
 }
@@ -337,9 +400,12 @@ void LiquefierBase::get_source_on_grid(Jetscape::real tau,
                                        const std::vector<double> &y,
                                        const std::vector<double> &eta,
                                        std::vector<int> &cells,
-                                       std::vector<Jetscape::real> &jmu) const {
+                                       std::vector<Jetscape::real> &jmu,
+                                       const DropletWeight *weight) const {
   cells.clear();
   jmu.clear();
+  const bool weighted = weight != nullptr && !weight->trivial();
+  const bool by_kernel = weighted && weight->needs_kernel();
   const int nx = static_cast<int>(x.size());
   const int ny = static_cast<int>(y.size());
   const int neta = static_cast<int>(eta.size());
@@ -351,19 +417,37 @@ void LiquefierBase::get_source_on_grid(Jetscape::real tau,
   const std::size_t n_loop =
       pruned ? active_droplets_.size() : dropletlist.size();
   std::vector<std::size_t> drops;
+  std::vector<double> drop_norm;  // per entry of drops: norm x weight
   for (std::size_t k = 0; k < n_loop; k++) {
     const std::size_t idx = pruned ? active_droplets_[k] : k;
-    if (droplet_norm_[idx] == 0.0)
+    double norm = droplet_norm_[idx];
+    if (norm == 0.0)
       continue;  // deposited as a point (below) or lost off the grid
     if (!(tau >= dropletlist[idx].get_xmu()[0]))
       continue;  // in_light_cone() is false at every cell
+    if (weighted && !by_kernel) {
+      const double w = (*weight)(dropletlist[idx].get_xmu()[3]);
+      if (w == 0.0)
+        continue;
+      norm *= w;
+    }
     drops.push_back(idx);
+    drop_norm.push_back(norm);
   }
   // the point deposits due at this time (the time test of get_source())
   std::vector<const PointDeposit *> points;
+  std::vector<double> point_w;
   for (const auto &pd : point_deposits_) {
-    if (std::abs(tau - pd.tau_q) < 0.5 * pd.dtau)
+    if (std::abs(tau - pd.tau_q) < 0.5 * pd.dtau) {
+      const double w = !weighted ? 1.0
+                       : weight->eta_current
+                           ? 0.0
+                           : (*weight)(dropletlist[pd.idx].get_xmu()[3]);
+      if (w == 0.0)
+        continue;
       points.push_back(&pd);
+      point_w.push_back(w);
+    }
   }
   if (drops.empty() && points.empty())
     return;
@@ -410,13 +494,15 @@ void LiquefierBase::get_source_on_grid(Jetscape::real tau,
         return c;
       };
 
-      for (const std::size_t idx : drops) {
+      for (std::size_t kd = 0; kd < drops.size(); kd++) {
+        const std::size_t idx = drops[kd];
         const auto &drop_i = dropletlist[idx];
         const auto xd = drop_i.get_xmu();
         const double t0 = xd[0];
-        const double R2 =
-            tau_d * tau_d + t0 * t0 -
-            2.0 * tau_d * t0 * cosh(static_cast<double>(eta_r) - xd[3]);
+        // 2D: the light cone at the droplet's own eta (see in_light_cone())
+        const double ch =
+            g.boost_invariant ? 1.0 : cosh(static_cast<double>(eta_r) - xd[3]);
+        const double R2 = tau_d * tau_d + t0 * t0 - 2.0 * tau_d * t0 * ch;
         // in_light_cone() evaluates this in float: allow for its rounding
         const double tol = 1e-4 * (tau_d * tau_d + t0 * t0 + 1.0);
         if (!(R2 >= -tol))
@@ -425,7 +511,7 @@ void LiquefierBase::get_source_on_grid(Jetscape::real tau,
         int ix0, ix1, iy0, iy1;
         index_range(x, xd[1] - R, xd[1] + R, ix0, ix1);
         index_range(y, xd[2] - R, xd[2] + R, iy0, iy1);
-        const double norm = droplet_norm_[idx];
+        const double norm = drop_norm[kd];
         for (int ix = ix0; ix <= ix1; ix++) {
           const Jetscape::real x_r = static_cast<Jetscape::real>(x[ix]);
           for (int iy = iy0; iy <= iy1; iy++) {
@@ -433,7 +519,11 @@ void LiquefierBase::get_source_on_grid(Jetscape::real tau,
             if (!in_light_cone(tau, x_r, y_r, eta_r, drop_i))
               continue;
             std::array<Jetscape::real, 4> jmu_i = {0.0, 0.0, 0.0, 0.0};
-            smearing_kernel(tau, x_r, y_r, eta_r, drop_i, jmu_i);
+            if (by_kernel)
+              smearing_kernel_weighted(tau, x_r, y_r, eta_r, drop_i, *weight,
+                                       jmu_i);
+            else
+              smearing_kernel(tau, x_r, y_r, eta_r, drop_i, jmu_i);
             if (jmu_i[0] == 0.0 && jmu_i[1] == 0.0 && jmu_i[2] == 0.0 &&
                 jmu_i[3] == 0.0)
               continue;
@@ -450,17 +540,17 @@ void LiquefierBase::get_source_on_grid(Jetscape::real tau,
         }
       }
 
-      for (const PointDeposit *pd : points) {
-        if (!(std::abs(eta_r - pd->eta) < 0.5 * g.deta))
+      for (std::size_t kp = 0; kp < points.size(); kp++) {
+        const PointDeposit *pd = points[kp];
+        if (!g.boost_invariant && !(std::abs(eta_r - pd->eta) < 0.5 * g.deta))
           continue;
         int ix0, ix1, iy0, iy1;
         index_range(x, pd->x - 0.5 * g.dx - pad, pd->x + 0.5 * g.dx + pad, ix0,
                     ix1);
         index_range(y, pd->y - 0.5 * g.dy - pad, pd->y + 0.5 * g.dy + pad, iy0,
                     iy1);
-        const auto p = dropletlist[pd->idx].get_pmu();
-        const double ch = cosh(pd->eta), sh = sinh(pd->eta);
-        const double w = 1.0 / (pd->tau_q * pd->dtau * g.dx * g.dy * g.deta);
+        double o[4];
+        point_deposit_source(*pd, point_w[kp], o);
         for (int ix = ix0; ix <= ix1; ix++) {
           const Jetscape::real x_r = static_cast<Jetscape::real>(x[ix]);
           if (!(std::abs(x_r - pd->x) < 0.5 * g.dx))
@@ -471,10 +561,8 @@ void LiquefierBase::get_source_on_grid(Jetscape::real tau,
               continue;
             Jetscape::real *a =
                 &acc[4 * static_cast<std::size_t>(touch(ix, iy))];
-            a[0] += static_cast<Jetscape::real>(w * (p[0] * ch - p[3] * sh));
-            a[1] += static_cast<Jetscape::real>(w * p[1]);
-            a[2] += static_cast<Jetscape::real>(w * p[2]);
-            a[3] += static_cast<Jetscape::real>(w * (p[3] * ch - p[0] * sh));
+            for (int i = 0; i < 4; i++)
+              a[i] += static_cast<Jetscape::real>(o[i]);
           }
         }
       }
@@ -508,10 +596,13 @@ void LiquefierBase::set_hydro_grid(const HydroGrid &grid) {
     return;
   hydro_grid_ = grid;
   reset_normalization();
+  on_hydro_grid();
 }
 
 double LiquefierBase::sampled_flux(const Droplet &drop_i, double tau,
                                    double dtau, double *tau_q_out) const {
+  if (hydro_grid_.boost_invariant)
+    return sampled_flux_2d(drop_i, tau, dtau, tau_q_out);
   const auto &g = hydro_grid_;
   const double t_dep = deposit_time(drop_i);
   const auto xd = drop_i.get_xmu();
@@ -579,6 +670,61 @@ double LiquefierBase::sampled_flux(const Droplet &drop_i, double tau,
   return flux;
 }
 
+// sampled_flux() for a 2+1D hydro: the query times as there, each summing
+// tau_q dtau dx dy flux_density_2d() over the (x, y) cells inside the
+// droplet's light cone at its own eta (radius tau_q - tau_d).
+double LiquefierBase::sampled_flux_2d(const Droplet &drop_i, double tau,
+                                      double dtau, double *tau_q_out) const {
+  const auto &g = hydro_grid_;
+  const double t_dep = deposit_time(drop_i);
+  const auto xd = drop_i.get_xmu();
+  const Droplet unit = drop_i.with_pmu({1.0, 0.0, 0.0, 0.0});
+  const double dA = g.dx * g.dy;
+  const double hw = deposit_half_width() + 1e-6;
+  const double reach = std::max(hw, 0.5 * dtau + 1e-6);
+  double flux = 0.0, best = -1.0, best_d = 1e300;
+  for (int k = -3; k <= 6; k++) {
+    const double tq = query_time(tau, dtau, k);
+    if (tq <= 0.0)
+      continue;
+    const double d = std::abs(tq - t_dep);
+    if (d <= reach && d < best_d) {
+      best_d = d;
+      best = tq;
+    }
+    if (d > hw)
+      continue;
+    const Jetscape::real tq_r = static_cast<Jetscape::real>(tq);
+    const double R = tq_r - xd[0];
+    if (!(R >= 0.0))
+      continue;
+    const int ix0 =
+        std::max(0, (int)std::floor((xd[1] - R - g.x_min) / g.dx) - 1);
+    const int ix1 =
+        std::min(g.nx - 1, (int)std::ceil((xd[1] + R - g.x_min) / g.dx) + 1);
+    const int iy0 =
+        std::max(0, (int)std::floor((xd[2] - R - g.y_min) / g.dy) - 1);
+    const int iy1 =
+        std::min(g.ny - 1, (int)std::ceil((xd[2] + R - g.y_min) / g.dy) + 1);
+    double s = 0.0;
+#pragma omp parallel for reduction(+ : s) schedule(dynamic)
+    for (int ix = ix0; ix <= ix1; ix++) {
+      const Jetscape::real x = static_cast<Jetscape::real>(g.x_min + ix * g.dx);
+      for (int iy = iy0; iy <= iy1; iy++) {
+        const Jetscape::real y =
+            static_cast<Jetscape::real>(g.y_min + iy * g.dy);
+        if (!in_light_cone(tq_r, x, y, 0.0, drop_i))
+          continue;
+        s += flux_density_2d(tq_r, x, y, unit);
+      }
+    }
+    flux += s * tq * dtau * dA;
+  }
+  if (tau_q_out)
+    *tau_q_out = best;
+  return flux;
+}
+
 void LiquefierBase::normalize_active_droplets(double tau, double dtau) {
   if (!normalize_on_grid_ || !hydro_grid_.valid() || !normalizable_on_grid() ||
       dtau <= 0.0)
@@ -610,15 +756,18 @@ void LiquefierBase::normalize_active_droplets(double tau, double dtau) {
     const double eta_d = std::isfinite(xd[3]) ? xd[3] : 0.0;
     const long ix = std::lround((xd[1] - g.x_min) / g.dx);
     const long iy = std::lround((xd[2] - g.y_min) / g.dy);
-    const long ie = std::lround((eta_d - g.eta_min) / g.deta);
+    // 2D: every eta_s is the droplet's; the deposit keeps its rapidity
+    const long ie =
+        g.boost_invariant ? 0 : std::lround((eta_d - g.eta_min) / g.deta);
     if (ix < 0 || ix >= g.nx || iy < 0 || iy >= g.ny || ie < 0 ||
         ie >= g.neta) {
       n_lost_++;
       return;
     }
-    point_deposits_.push_back({static_cast<int>(idx), tq, dtau,
-                               g.x_min + ix * g.dx, g.y_min + iy * g.dy,
-                               g.eta_min + ie * g.deta});
+    point_deposits_.push_back(
+        {static_cast<int>(idx), tq, dtau, g.x_min + ix * g.dx,
+         g.y_min + iy * g.dy,
+         g.boost_invariant ? eta_d : g.eta_min + ie * g.deta});
     n_point_++;
   };
   if (active_droplets_prepared()) {

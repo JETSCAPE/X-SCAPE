@@ -706,6 +706,37 @@
            off. -->
       <restart_from> none </restart_from>
       <checkpoint_tau> 0 </checkpoint_tau>
+      <!-- The 2+1D wake's moment legs (a jet leg with AddLiquefier, on a 2+1D
+           MUSIC, where the liquefier deposits each droplet integrated over
+           eta_s): the leg receives each droplet times a weight in
+           u = eta_d - eta_c: 1 (none, the default), eta (u), eta+ (u where
+           u > 0, else 0), eta- (-u where u < 0, else 0), etaN, etaN+, etaN-
+           (the N-th power).  eta_c: event (the energy-weighted mean rapidity
+           of the event's droplets, all known when a two-stage jet leg runs)
+           or a number.  Read only from an instance's own block. -->
+      <droplet_weight> 1 </droplet_weight>
+      <droplet_weight_eta_c> event </droplet_weight_eta_c>
+      <!-- 1 (default): in the liquefier's 2D mode a power >= 2 weight
+           deposits the exact eta-moment of each droplet's 3D source (its
+           kernel's own eta width included); 0: the weight times the
+           eta-integrated source -->
+      <droplet_weight_kernel_moments> 1 </droplet_weight_kernel_moments>
+      <!-- Opt-in second-moment solver for leg C (weight eta2): the leg A and
+           background instance ids.  Per hydro step it transports the first
+           eta moment of the eta momentum (linearized ideal hydro on the 2+1D
+           background, driven by leg A's pressure perturbation and the
+           kernel's eta current) and adds 2 Q (1, v) / tau^3 to the leg's
+           source, so that leg C - background is the wake's second moment
+           without a calibrated response width.  Leg A needs
+           <store_evolution> 1.  none: off (the calibrated route). -->
+      <!-- > 1: a boost-invariant initial state (TRENTo + free streaming, one
+           eta cell) extruded to this many eta_s cells of extrude_deta: a
+           boost-invariant 3+1D medium (the 3D reference of the 2+1D wake);
+           0: off -->
+      <extrude_eta> 0 </extrude_eta>
+      <extrude_deta> 0.2 </extrude_deta>
+      <eta_moment_leg> none </eta_moment_leg>
+      <eta_moment_background> none </eta_moment_background>
       <!-- 1: hand the evolution to the framework (bulk_info, for jet energy loss)
            as a slim copy: e, s, T, vx, vy, vz only, 24 instead of 112 bytes per
            cell. P, pi^{mu nu}, Pi, the mu's and qgp_fraction then read as zero,
@@ -1071,6 +1102,11 @@
       <!-- N > 0: also hand over the undecayed hadrons of the first N samples
            (compact output only), for an afterburner run later -->
       <keep_primaries>0</keep_primaries>
+      <!-- 1: decay products start at their primary's production point
+           instead of the decay vertex (momenta unchanged): atanh(z / t) of
+           every hadron is the eta_s of its emitting cell (2+1D moment legs,
+           boost-invariant sampling) -->
+      <decay_vertex_at_production>0</decay_vertex_at_production>
       <!-- 1: random numbers addressed by the cell (blocks of quantized
            tau, x, y, eta), so two surfaces that agree in a region give the
            same hadrons there and their difference is less noisy; 0: the

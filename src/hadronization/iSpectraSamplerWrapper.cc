@@ -120,6 +120,13 @@ void iSpectraSamplerWrapper::InitTask() {
   iSpectraSampler_ptr_->paraRdr_ptr->setVal("decay_smash_list",
                                             decay_smash_list);
   iSpectraSampler_ptr_->paraRdr_ptr->setVal("keep_primaries", keep_primaries);
+  // <decay_vertex_at_production> 1: decay products start at their primary's
+  // production point (the 2+1D moment legs weight each hadron by the eta_s of
+  // its emitting cell, atanh(z / t)); the momenta are unchanged
+  iSpectraSampler_ptr_->paraRdr_ptr->setVal(
+      "decay_vertex_at_production",
+      GetXMLElementInt(
+          {"SoftParticlization", "iSS", "decay_vertex_at_production"}, false));
 
   // set default parameters
   iSpectraSampler_ptr_->paraRdr_ptr->setVal("turn_on_shear", 1);

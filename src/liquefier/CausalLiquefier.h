@@ -27,13 +27,20 @@
 #include <cmath>
 #include <gsl/gsl_sf_bessel.h>
 #include <algorithm>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 // <CausalLiquefier><frame>: get_bjorken_frame()/set_bjorken_frame() (bindings
 // test this)
 #define XSCAPE_CAUSAL_LIQUEFIER_FRAME 1
 // <frame>fluid</frame>: get_frame()/set_frame(), fluid_e_min, fluid_v_max
 #define XSCAPE_CAUSAL_LIQUEFIER_FLUID_FRAME 1
+// 2D mode on a boost-invariant hydro grid: kernel_2d(), kernel_2d_table()
+#define XSCAPE_CAUSAL_LIQUEFIER_2D 1
 
 namespace Jetscape {
 
@@ -145,6 +152,68 @@ class CausalLiquefier : public Jetscape::LiquefierBase {
 
   // For debug
   void set_t_delay(double new_tau_delay);
+
+  // ── 2D mode (a boost-invariant, 2+1D hydro) ──────────────────────────────
+  // The hydro's source is per unit eta_s: each droplet deposits its kernel
+  // integrated over eta_s.  In the Bjorken frame the kernel of a droplet at
+  // (tau_d, x_d, y_d, eta_d) depends on eta_s - eta_d only, and its flux
+  // j^tau(eta') = n.j through tau = const is even in eta' = eta_s - eta_d, so
+  //   J_2D = ( C(rho) p^tau(eta_d), A(rho) p^x, A(rho) p^y, 0 ),
+  //   A = int deta' j^tau(eta'),  C = int deta' j^tau(eta') cosh(eta'),
+  // with rho the transverse distance; the 3D source's J^eta integrates to
+  // C p^eta(eta_d), which is ~0 for a droplet moving with its eta_d and is
+  // dropped.  A is the lab energy per unit eta_s of a unit droplet at rest:
+  // the normalization on the grid makes sum tau dtau dx dy A = 1, as the 3D
+  // one makes the lab energy exact.  Only the Bjorken frame is supported.
+  //! A(rho), C(rho) by direct integration over eta' (no table): the smooth
+  //! part over the causal cone, the wave front over its shell, both with
+  //! Gauss-Legendre between the exact interval ends.
+  void kernel_2d(double tau, double tau_d, double rho, double &a,
+                 double &c) const;
+  //! The kernel's eta'-moments at rho (per unit time, / dtau): a = int n.j,
+  //! c = int n.j cosh, b = int eta'^2 n.j, bc = int eta'^2 n.j cosh, s1 = int
+  //! eta' sinh(eta') n.j (n.j even in eta').  b and bc give the exact second
+  //! moment of the 3D source, s1 its J^eta's first moment (a droplet moving
+  //! with its eta_d: tau J^eta(eta_d + eta') = -p^tau(eta_d) sinh(eta') n.j).
+  struct Kernel2D {
+    double a = 0., c = 0., b = 0., bc = 0., s1 = 0.;
+  };
+  Kernel2D kernel_2d_moments(double tau, double tau_d, double rho) const;
+  //! The radial table of A, C used for (tau, tau_d): rho at the centres
+  //! (i + 1/2) rho_max / n of n_rho_2d_ cells, rho_max = c_diff (tau - tau_d).
+  struct Table2D {
+    double tau = 0., tau_d = 0., rho_max = 0., drho = 0.;
+    std::vector<Kernel2D> k;
+  };
+  std::shared_ptr<const Table2D> kernel_2d_table(double tau,
+                                                 double tau_d) const;
+  //! A, C interpolated from the table (0 beyond rho_max).
+  static void lookup_2d(const Table2D &t, double rho, double &a, double &c);
+  static Kernel2D lookup_2d(const Table2D &t, double rho);
+  //! 2D mode with a DropletWeight whose needs_kernel() is set: the exact
+  //! eta-moment of the droplet's 3D source about eta_c, sum_j binom(p, j)
+  //! |u|^(p-j) m_j over the kernel's even moments m_0 (a, c) and m_2 (b, bc),
+  //! or (eta_current) the first moment of tau J^eta in jmu[3].
+  void smearing_kernel_weighted(
+      Jetscape::real tau, Jetscape::real x, Jetscape::real y,
+      Jetscape::real eta, const Droplet &drop_i, const DropletWeight &w,
+      std::array<Jetscape::real, 4> &jmu) const override;
+  void set_n_rho_2d(int n) { n_rho_2d_ = std::max(8, n); }
+  int get_n_rho_2d() const { return n_rho_2d_; }
+  int get_n_tables_2d() const;
+
+  void on_hydro_grid() override;
+  double flux_density_2d(Jetscape::real tau, Jetscape::real x, Jetscape::real y,
+                         const Droplet &unit) const override;
+  void ClearTask() override;
+
+ private:
+  int n_rho_2d_ = 160;
+  // the tables of this event's droplets, by (tau, tau_d) in units of 1e-6 fm
+  mutable std::mutex tables_mutex_;
+  mutable std::map<std::pair<long long, long long>,
+                   std::shared_ptr<const Table2D>>
+      tables_2d_;
 };
 
 };  // namespace Jetscape

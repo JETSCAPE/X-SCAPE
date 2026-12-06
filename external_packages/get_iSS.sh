@@ -20,12 +20,13 @@
 # correlated sampling and the surface preparation on OpenMP threads (OMP_NUM_THREADS),
 # bit-identical at any thread count -- 2.4 -> 0.43 s per surface at 10 threads; the
 # uncorrelated sampling is unchanged; branch deltaf_table_cache: the NEoS-BQS delta f
-# tables parsed once per process, not once per sampled surface -- until they are merged
-# upstream)
+# tables parsed once per process, not once per sampled surface; branch wake_in_2d:
+# decay_vertex_at_production, the decay products at their primary's production point, for
+# the 2+1D wake's moment legs -- until they are merged upstream)
 folderName="iSS"
-commitHash="839f33e206ec049118eaced83f1000f7feec2984"
+commitHash="fdf50d39eb4d00dbc320d0f1b99e4c0aabfac2ed"
 
-git clone https://github.com/jhputschke/iSS -b deltaf_table_cache iSS
+git clone https://github.com/jhputschke/iSS -b wake_in_2d iSS
 cd $folderName
 git checkout $commitHash
 
