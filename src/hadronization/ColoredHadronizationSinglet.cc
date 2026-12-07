@@ -124,7 +124,7 @@ void ColoredHadronizationSinglet::InitTask() {
   shiftHadrons = GetXMLElementInt({"JetHadronization", "shift_hadrons"});
   shiftType = GetXMLElementInt({"JetHadronization", "shift_type"});
 
-  smashEndTime = GetXMLElementDouble({"Afterburner", "SMASH", "end_time"});
+  // smashEndTime = GetXMLElementDouble({"Afterburner", "SMASH", "end_time"});
 
   if (shiftHadrons) {
     if (!shiftType) {
@@ -144,6 +144,10 @@ void ColoredHadronizationSinglet::InitTask() {
 
   //initial state pointer setting
   ini = JetScapeSignalManager::Instance()->GetInitialStatePointer().lock();
+
+  std::string outName = GetXMLElementText({"outputFilename"});
+  failLog = std::make_shared<std::ofstream>(outName + "_hadronization_failures.dat");
+  *failLog << "# event numbers where Pythia hadronization failed (no hadrons produced)\n";
 }
 
 void ColoredHadronizationSinglet::WriteTask(weak_ptr<JetScapeWriter> w) {
@@ -155,6 +159,15 @@ void ColoredHadronizationSinglet::WriteTask(weak_ptr<JetScapeWriter> w) {
   f->WriteComment("Hadronization to be implemented accordingly ...");
 }
 
+void ColoredHadronizationSinglet::FinishTask() {
+  JSINFO << "ColoredHadronizationSinglet: " << nHadFailed << " of " << nHadEvents
+         << " events failed hadronization ("
+         << (nHadEvents ? 100.*nHadFailed/nHadEvents : 0.) << "%)";
+  if (failLog) {
+    *failLog << "# total failed " << nHadFailed << " of " << nHadEvents << "\n";
+    failLog->close();
+  }
+}
 
 void ColoredHadronizationSinglet::GetCircumSphere(std::vector<double> A, std::vector<double> B, std::vector<double> C, std::vector<double> D, double &cx, double &cy, double &cz, double &cr) {
   double Ax,Ay,Az, Bx,By,Bz, Cx,Cy,Cz, Dx,Dy,Dz;
@@ -440,9 +453,9 @@ bool ColoredHadronizationSinglet::isOverlap(double *x, int pid, std::vector<Colo
 void ColoredHadronizationSinglet::randUnitR3(double &x, double &y, double &z) {
     // std::uniform_real_distribution<double> dist(0.0, 1.0);
 
+    z = 2.*ZeroOneDistribution(*GetMt19937Generator()) - 1;
     double r = sqrt(1.-z*z);
     double phi = 2.*M_PI*ZeroOneDistribution(*GetMt19937Generator());
-    z = 2.*ZeroOneDistribution(*GetMt19937Generator()) - 1;
 
     x = r*cos(phi);
     y = r*sin(phi);
@@ -516,7 +529,7 @@ void ColoredHadronizationSinglet::DoHadronization(
   //pre existing hadrons
   if(hOut.size() > 0){
     for(vector<shared_ptr<Hadron>>::iterator hadIter = hOut.begin(); hadIter<hOut.end();){
-      if(hadIter->get()->pid() > 23){ //skipping leptons
+      if(std::abs(hadIter->get()->pid()) > 23){ //skipping leptons
         double massnow = hadIter->get()->e()*hadIter->get()->e() -
                         (hadIter->get()->px()*hadIter->get()->px() + hadIter->get()->py()*hadIter->get()->py() + hadIter->get()->pz()*hadIter->get()->pz());
         massnow = (massnow >= 0.) ? sqrt(massnow) : -sqrt(-massnow);
@@ -533,10 +546,18 @@ void ColoredHadronizationSinglet::DoHadronization(
     JSDEBUG << "&&&&&&&&&&&&&&&&&&& there are " << shower.at(ishower).size()
             << " partons in the shower number " << ishower;
     for (unsigned int ipart = 0; ipart < shower.at(ishower).size(); ++ipart) {
-      double onshellE = pow(pow(shower.at(ishower).at(ipart)->px(), 2) +
-                                pow(shower.at(ishower).at(ipart)->py(), 2) +
-                                pow(shower.at(ishower).at(ipart)->pz(), 2),
-                            0.5);
+      // double onshellE = pow(pow(shower.at(ishower).at(ipart)->px(), 2) +
+      //                           pow(shower.at(ishower).at(ipart)->py(), 2) +
+      //                           pow(shower.at(ishower).at(ipart)->pz(), 2),
+      //                       0.5);
+
+      auto &prt = shower.at(ishower).at(ipart);
+      double E  = prt->e();
+      double px = prt->px();
+      double py = prt->py();
+      double pz = prt->pz();
+      double p2 = px*px + py*py + pz*pz;
+      double onshellm  = (E*E > p2) ? std::sqrt(E*E - p2) : 0.;
 
       if (shower.at(ishower).at(ipart)->pid() == 22) {
 
@@ -550,21 +571,28 @@ void ColoredHadronizationSinglet::DoHadronization(
       if (shower.at(ishower).at(ipart)->plabel() < 0) { pythiastat = 63; } //beam remnant
       else { pythiastat = 23; } //outgoing particle
 
-      event.append(shower.at(ishower).at(ipart)->pid(), pythiastat,
-                   shower.at(ishower).at(ipart)->color(),
-                   shower.at(ishower).at(ipart)->anti_color(),
-                   shower.at(ishower).at(ipart)->px(),
-                   shower.at(ishower).at(ipart)->py(),
-                   shower.at(ishower).at(ipart)->pz(), onshellE);
-      event[event.size() - 1].vProd(shower.at(ishower).at(ipart)->x_in().comp(1)*Pythia8::FM2MM,
-                                    shower.at(ishower).at(ipart)->x_in().comp(2)*Pythia8::FM2MM,
-                                    shower.at(ishower).at(ipart)->x_in().comp(3)*Pythia8::FM2MM,
-                                    shower.at(ishower).at(ipart)->x_in().comp(0)*Pythia8::FM2MM);
+      event.append(prt->pid(), pythiastat,
+                   prt->color(),
+                   prt->anti_color(),
+                   px, py, pz, std::max(E, std::sqrt(p2)), onshellm);
+      event[event.size() - 1].vProd(prt->x_in().comp(1)*Pythia8::FM2MM,
+                                    prt->x_in().comp(2)*Pythia8::FM2MM,
+                                    prt->x_in().comp(3)*Pythia8::FM2MM,
+                                    prt->x_in().comp(0)*Pythia8::FM2MM);
       //JSINFO << "parton " << shower.at(ishower).at(ipart)->pid() << " location from jetscape: " << event[event.size() - 1].vProd()*Pythia8::MM2FM;
     }
   }
 
-  pythia.next();
+  // pythia.next();
+  nHadEvents++;
+  if (!pythia.next()) {
+    nHadFailed++;
+    *failLog << GetCurrentEvent() << "\n";
+    failLog->flush();    
+    JSWARN << "ColoredHadronizationSinglet: hadronization failed in event "
+           << GetCurrentEvent() << " (" << nHadFailed << " of " << nHadEvents << " so far)";
+    shower.clear(); return;
+   }
   // event.list();
 
   unsigned int ip = hOut.size();
@@ -632,6 +660,7 @@ void ColoredHadronizationSinglet::DoHadronization(
                             event[eventi].pz()/event[eventi].e()};
 
         double vmag = pow(R3dot(velx,velx), 0.5);
+        if (vmag < 1e-12) { velx[3] = 1.; vmag = 1.; } // at rest -> pick a random dir for shift
 
         double ux = velx[1]/vmag;
         double uy = velx[2]/vmag;
@@ -671,7 +700,7 @@ void ColoredHadronizationSinglet::DoHadronization(
       }
 
       if (shiftType==MC_SHIFT_TYPE) {
-        double rsearch = 1.; //how far out to go from x
+        double currr = 1.; //how far out to go from x
         double currdot = -2.; //dot prod of two unit vectors
         bool foundHole = false;
 
@@ -684,11 +713,12 @@ void ColoredHadronizationSinglet::DoHadronization(
         double urand[4] = {0.};
         double tmpx[4] = {0.};
         double newt, newx, newy, newz;
-        double tmpdot;
+        double tmpdot, rsearch;
 
         while (!foundHole) {
           for (int mci=0; mci<100; mci++) { //number of directions to try
             randUnitR3(urand[1], urand[2], urand[3]);
+            rsearch = currr;
             for (int i=1; i<4; i++) { tmpx[i] = x[i]+rsearch*urand[i]; } //randomly shifted point
 
             if (!isOverlap(tmpx, event[eventi].id(), nucleonSpheres)) { //is it empty
@@ -699,7 +729,7 @@ void ColoredHadronizationSinglet::DoHadronization(
                 rsearch-=0.01;
                 for (int i=1; i<4; i++) { tmpx[i] = x[i]+rsearch*urand[i]; }
               }
-              while (!isOverlap(tmpx, event[eventi].id(), nucleonSpheres));
+              while (rsearch>0. && !isOverlap(tmpx, event[eventi].id(), nucleonSpheres));
               rsearch+=0.01;
 
               // cout << "\t\tsettled on r=" << rsearch << endl;
@@ -710,7 +740,7 @@ void ColoredHadronizationSinglet::DoHadronization(
                 foundHole = true;
                 // cout << "\t\t!!!better than others so far" << endl;
                 currdot = tmpdot;
-                newt = x[0] + rsearch/vmag;
+                newt = x[0] + rsearch; // travel to the new location at c
                 newx = x[1] + rsearch*urand[1];
                 newy = x[2] + rsearch*urand[2];
                 newz = x[3] + rsearch*urand[3];
@@ -718,7 +748,7 @@ void ColoredHadronizationSinglet::DoHadronization(
             }
           }
 
-          rsearch += 1.; //go further out and try again
+          currr += 1.; //go further out and try again
         }
 
         x[0] = newt;
@@ -728,16 +758,16 @@ void ColoredHadronizationSinglet::DoHadronization(
       }
     }
     
-    double hinf = 999999.;
-    double xmag = pow(R3dot(x,x), 0.5);
-    double smashEdgeRadius = 0.99 * smashEndTime;
-    if (x[0]>hinf || xmag>hinf) {
-      // cout << "???????????????????????????????????????????????????????????????????????????????????????????????????" << endl;
-      JSWARN << "Hadron formed at infinity. Setting it to just inside the SMASH envelope.";
-      //put this just at the edge
-      x[0] = smashEdgeRadius;
-      for (int i=1; i<4; i++) { x[i] *= smashEdgeRadius/xmag; }
-    }
+    // double hinf = 999999.;
+    // double xmag = pow(R3dot(x,x), 0.5);
+    // double smashEdgeRadius = 0.99 * smashEndTime;
+    // if (x[0]>hinf || xmag>hinf) {
+    //   // cout << "???????????????????????????????????????????????????????????????????????????????????????????????????" << endl;
+    //   JSWARN << "Hadron formed at infinity. Setting it to just inside the SMASH envelope.";
+    //   //put this just at the edge
+    //   x[0] = smashEdgeRadius;
+    //   for (int i=1; i<4; i++) { x[i] *= smashEdgeRadius/xmag; }
+    // }
 
     cout << "ADDING PID " << event[eventi].id() << endl;
     hOut.push_back(make_shared<Hadron>(ip, event[eventi].id(), event[eventi].status(),

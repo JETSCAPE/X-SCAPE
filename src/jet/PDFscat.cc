@@ -451,6 +451,9 @@ double functionToIntegrate_LQ(double *x, double *params) {
     double c23 = cos(x[0])*cos(x[1])+sin(x[0])*sin(x[1])*cos((x[2] - x[4])); //cos(theta_23)
     double E2 = E1*x[3]*(1-cos(x[1]))/(E1*(1-cos(x[0]))-x[3]*(1-c23)); //nuclear parton energy
 
+    double Emax = 0.938/2.; // same cap as xw in eMatter::collPDF22 to have all remnants timelike
+    if (E2<=0. || E2>Emax) { return 0.; }
+
     double s = 2*E1*E2*(1-cos(x[0]));
     double t = -2*E1*x[3]*(1-cos(x[1]));
     double u = -s-t;
@@ -533,8 +536,15 @@ double functionToIntegrate_LQ(double *x, double *params) {
 
 
     double var = 0.8 / 2.0; //GeV^2
-    double GaussianNorm = std::erfc(min_modP/sqrt(2.0*var)) + sqrt(2.0/ M_PI) * (min_modP/sqrt(var)) * exp(-min_modP*min_modP/2.0/var);
-    double p2Dist = exp(-E2*E2/2.0/var)/pow(2.0*M_PI*var,3.0/2.0) / GaussianNorm; //Gaussian distribution in momentum space
+
+    // max energy cut makes normalization ugly
+    auto G = [&](double a) { return std::erfc(a/std::sqrt(2.*var))
+                                   + std::sqrt(2./M_PI)*(a/std::sqrt(var))*std::exp(-a*a/2./var); }; // P(|p|>a)
+    double GaussianNorm = G(min_modP) - G(Emax);   // P(min_modP < |p| < Emax)
+    double p2Dist = exp(-E2*E2/2.0/var)/pow(2.0*M_PI*var,3.0/2.0) / GaussianNorm;
+
+    // double GaussianNorm = std::erfc(min_modP/sqrt(2.0*var)) + sqrt(2.0/ M_PI) * (min_modP/sqrt(var)) * exp(-min_modP*min_modP/2.0/var);
+    // double p2Dist = exp(-E2*E2/2.0/var)/pow(2.0*M_PI*var,3.0/2.0) / GaussianNorm; //Gaussian distribution in momentum space
     //double p2Dist = exp(-E2/0.2);
     double ans = g_b * std::pow(alphaS, 2.0) * pow(4.0 * M_PI, 2.0) / (pow(2 * M_PI, 5) * 16.0 * E1)
                      * p2Dist * matrix_element * E2 * p2_perp * 2 * x[3] * sin(x[1])/std::abs(t);
@@ -731,7 +741,10 @@ double functionToIntegrate_LQ_QHat(double *x, double *params) {
 
     //theta2, theta3 , phi3, E3, phi2
     double c23 = cos(x[0])*cos(x[1])+sin(x[0])*sin(x[1])*cos((x[2] - x[4])); //cos(theta_23)
-    double E2 = E1*x[3]*(1-cos(x[1]))/(E1*(1-cos(x[0]))-x[3]*(1-c23)); //nuclear parton energy
+    double E2 = E1*x[3]*(1-cos(x[1]))/(E1*(1-cos(x[0]))-x[3]*(1-c23)); //nuclear parton 
+
+    double Emax = 0.938/2.; // same cap as xw in eMatter::collPDF22 to have all remnants timelike
+    if (E2<=0. || E2>Emax) { return 0.; }
 
     double s = 2*E1*E2*(1-cos(x[0]));
     double t = -2*E1*x[3]*(1-cos(x[1]));
@@ -814,8 +827,15 @@ double functionToIntegrate_LQ_QHat(double *x, double *params) {
 
 
     double var = 0.8 / 2.0; //GeV^2
-    double GaussianNorm = std::erfc(min_modP/sqrt(2.0*var)) + sqrt(2.0/ M_PI) * (min_modP/sqrt(var)) * exp(-min_modP*min_modP/2.0/var);
-    double p2Dist = exp(-E2*E2/2.0/var)/pow(2.0*M_PI*var,3.0/2.0) / GaussianNorm; //Gaussian distribution in momentum space
+
+    // max energy cut makes normalization ugly
+    auto G = [&](double a) { return std::erfc(a/std::sqrt(2.*var))
+                                   + std::sqrt(2./M_PI)*(a/std::sqrt(var))*std::exp(-a*a/2./var); }; // P(|p|>a)
+    double GaussianNorm = G(min_modP) - G(Emax);   // P(min_modP < |p| < Emax)
+    double p2Dist = exp(-E2*E2/2.0/var)/pow(2.0*M_PI*var,3.0/2.0) / GaussianNorm;
+
+    // double GaussianNorm = std::erfc(min_modP/sqrt(2.0*var)) + sqrt(2.0/ M_PI) * (min_modP/sqrt(var)) * exp(-min_modP*min_modP/2.0/var);
+    // double p2Dist = exp(-E2*E2/2.0/var)/pow(2.0*M_PI*var,3.0/2.0) / GaussianNorm; //Gaussian distribution in momentum space
     //double p2Dist = exp(-E2/0.2);
     double perpTransf = 0.0;
     double p3_perp = x[3] * sin(x[1]);

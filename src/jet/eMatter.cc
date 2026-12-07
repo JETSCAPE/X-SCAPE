@@ -17,6 +17,7 @@
 #include "JetScapeLogger.h"
 #include "JetScapeParticles.h"
 #include "JetScapeSignalManager.h"
+#include "EAGun.h"
 #include "PDFElasticCollision.h"
 #include "Pythia8/Pythia.h"
 
@@ -144,7 +145,6 @@ void eMatter::InitTask() {
   brick_med = GetXMLElementInt({"Eloss", "eMatter", "brick_med"});
   Q00 = GetXMLElementDouble({"Eloss", "eMatter", "Q0"});
   QS = GetXMLElementDouble({"Eloss", "eMatter", "QS"});
-  max_vir = GetXMLElementDouble({"Hard", "EAGun", "Q2"});
   T0 = GetXMLElementDouble({"Eloss", "eMatter", "T0"});
   alphas = GetXMLElementDouble({"Eloss", "eMatter", "alphas"});
   qhatA = GetXMLElementDouble({"Eloss", "eMatter", "qhatA"});
@@ -161,7 +161,7 @@ void eMatter::InitTask() {
   Lambda_QCD = GetXMLElementDouble({"Eloss","lambdaQCD"});
   targZ = GetXMLElementDouble({"Hard", "EAGun", "targetZ"});
   targA = GetXMLElementDouble({"Hard", "EAGun", "targetA"});
-  glauberRootS = GetXMLElementDouble({"IS", "MCGlauber", "sqrts"});
+  // glauberRootS = GetXMLElementDouble({"IS", "MCGlauber", "sqrts"});
   use_nucleon_tracking = GetXMLElementInt({"IS", "MCGlauber", "use_nucleon_tracking"});
 
   //from HardProcess.cc
@@ -246,44 +246,58 @@ void eMatter::Dump_pIn_info(int i, vector<Parton> &pIn) {
          << " plabel = " << pIn[i].plabel();
 }
 
-double eMatter::get_target_density_to_remove(double t, double x, double y, double z) {
-  // PRIMARILY COPIED FROM MCGLAUBER CODE THAT GENERATES THE DENSITY
-  // roots = 27.6, dir = -1
-  // roots can be read from IS > MCGlauber > sqrts
-  // auto nuclues_rapidity = nucleus_ptr->get_beam_rapidity(parameter_list.get_roots(), direction);
-  // from Nucleus.cpp
-  // real beam_rapidity = direction*acosh(ecm/(2.*PhysConsts::MProton));
-  double nuclues_rapidity = -1*acosh(glauberRootS / (2.*0.938));
 
-  const double width_xy = 0.5;      // fm
-  const double width_z = width_xy/cosh(nuclues_rapidity);   // fm
-  const double prefactor = 1./(width_xy*width_xy*width_z)/pow(M_PI*2, 1.5);
+double eMatter::get_target_density(int unusedOnly, double x, double y, double z) {
+  // PRIMARILY COPIED FROM MCGLAUBER CODE THAT GENERATES THE DENSITY
+  // GetTargetNucleonPositions returns list of nucleons at rest
+
+  const double width = 0.5;      // fm
+  // const double width_z = width_xy/cosh(nuclues_rapidity);   // fm
+  const double prefactor = 1./pow(width,3.)/pow(M_PI*2, 1.5);
 
   double nucx, nucy, nucz, thisdens;
-  double dens_to_remove = 0.;
-  for (int nuci=0; nuci<targA; nuci++) {
-    if (!ini->GetNucleonUsed(nuci)) continue;
-    //this nucleon has been used, we need to remove its contribution from the density
+  double unused_dens = 0.;
 
-    ini->GetTargetNucleonPositionsAtt(t, nuci, nucx, nucy, nucz); //get its position
+  for (int nuci=0; nuci<nucPos.size(); nuci++) {
+    if (unusedOnly && ini->GetNucleonUsed(nuci)) continue; //skip used nucleons
 
-    double dis_square_xy = (x - nucx)*(x - nucx) + (y - nucy)*(y - nucy);
-    if (dis_square_xy > width_xy*width_xy*200.) continue;
+    nucx = nucPos[nuci][1]; nucy = nucPos[nuci][2]; nucz = nucPos[nuci][3];
 
-    double z_shifted = z - tanh(nuclues_rapidity)*t;
-    double dis_square_z = (z_shifted - nucz)*(z_shifted - nucz);
-    if (dis_square_z > width_z*width_z*100.) continue;
+    double dis_square = (x - nucx)*(x - nucx) + (y - nucy)*(y - nucy) + (z - nucz)*(z - nucz);
+    if (dis_square > width*width*300.) continue;
 
     // dens_to_remove += exp(- dis_square_xy/(2.*width_xy*width_xy)
     //                        - dis_square_z/(2.*width_z*width_z));
-    thisdens = exp(- dis_square_xy/(2.*width_xy*width_xy)
-                   - dis_square_z/(2.*width_z*width_z));
-
-    cout << "EMATTER: REMOVED " << thisdens << " DENSITY FROM NUCLEON " << nuci << endl;
-
-    dens_to_remove += thisdens;
+    unused_dens += exp(- dis_square/(2.*width*width));
   }
-  return (dens_to_remove*prefactor);
+  return (unused_dens*prefactor);
+}
+
+// returns the time at which x0 traveling with <vx,vy,vz> leaves the nucleus for good
+// writes the whole 4vec to xexit
+double eMatter::exit_time_along(double x0[4], double vx, double vy, double vz, double xexit[4]) {
+  double tinf = 100.;
+  double coarse_dt = 0.1; 
+  double MINDENS = 0.01;
+  double currt = tinf;
+  // reel in from far away until inside
+  while (currt > 0. && get_target_density(0, x0[1]+currt*vx, x0[2]+currt*vy, x0[3]+currt*vz) <= MINDENS) { currt -= coarse_dt; }
+  if (currt <= 0.) { currt = 0.; } //we are already outside
+  else { // bisect between currt (inside) and currt + dt (outside)
+    double left = currt;
+    double right = currt + coarse_dt;
+    while (right-left > 1e-3) {
+      double mid = 0.5*(left+right);
+      if (get_target_density(0, x0[1]+mid*vx, x0[2]+mid*vy, x0[3]+mid*vz) > MINDENS) { left = mid; }
+      else { right = mid; }
+    }
+    currt = right;
+  }
+  xexit[0] = x0[0]+currt;
+  xexit[1] = x0[1]+currt*vx;
+  xexit[2] = x0[2]+currt*vy;
+  xexit[3] = x0[3]+currt*vz;
+  return xexit[0];
 }
 
 void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
@@ -296,7 +310,11 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
     Dump_pIn_info(0, pIn);
   }
 
-
+  // get the nucleon positions if we haven't yet this event
+  if (nucPosEvent != GetCurrentEvent()) {
+    nucPos = ini->GetTargetNucleonPositions();
+    nucPosEvent = GetCurrentEvent();
+  }
 
   // std::ofstream foutstream;
   // foutstream.open("pIntimestream.txt", std::ios_base::app);
@@ -503,8 +521,8 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
     double now_Rz = initRz + (time - initR0) * initVz;
     double now_temp = 0.;
 
-    double SpatialRapidity =
-        0.5 * std::log((now_R0 + now_Rz) / (now_R0 - now_Rz));
+    // double SpatialRapidity =
+    //     0.5 * std::log((now_R0 + now_Rz) / (now_R0 - now_Rz));
 
     //JSINFO << MAGENTA <<  " Particle Rapidity = " << SpatialRapidity ;
 
@@ -606,8 +624,15 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
         JSDEBUG << " parton is a quark ";
       }
 
+      // find distance to edge of nucleus by going super far out and slowly reel it back in
+      double xEdge[4];
+      double time_to_exit = exit_time_along(xStart, initVx, initVy, initVz, xEdge);
+      double rdotn_exit = (xEdge[1]*pIn[i].jet_v().x() + xEdge[2]*pIn[i].jet_v().y()
+                           + xEdge[3]*pIn[i].jet_v().z()) / mod_jet_v;
+      length = ((xEdge[0] + rdotn_exit) / std::sqrt(2.)) * fmToGeVinv;
 
-
+      cout << "LENGTH IS " << length << endl;
+      cout << "TIME TO EXIT IS " << time_to_exit << endl;
 
       //find distance to end of nucleus
       // double MINDENS = 0;
@@ -678,34 +703,6 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
 
 
 
-      //version 2: go super far out and slowly reel it back in
-      double xEdge[4];
-      double tinf = 20.;
-      xEdge[0] = xStart[0]+tinf;
-      xEdge[1] = xStart[1]+tinf*initVx;
-      xEdge[2] = xStart[2]+tinf*initVy;
-      xEdge[3] = xStart[3]+tinf*initVz;
-
-      double edge_dt = 0.001;
-      double edge_dx = edge_dt*initVx;
-      double edge_dy = edge_dt*initVy;
-      double edge_dz = edge_dt*initVz;
-
-      double MINDENS = 0.;
-      while(ini->Get_target_nucleon_density_lab(xEdge[0], xEdge[1], xEdge[2], xEdge[3]) <= MINDENS) {
-        xEdge[0] -= edge_dt;
-        xEdge[1] -= edge_dx;
-        xEdge[2] -= edge_dy;
-        xEdge[3] -= edge_dz;
-      }
-
-      length = 0.;
-      for (int j=1; j<4; j++) { length += pow(xEdge[j]-xStart[j],2); }
-      time_to_exit = xEdge[0] + edge_dt;
-      length = std::sqrt(length);
-
-      cout << "LENGTH IS " << length << endl;
-      cout << "TIME TO EXIT IS " << time_to_exit << endl;
 
 
 
@@ -720,6 +717,9 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
       //   max_vir = vir_factor
       //       * (pIn[i].e() * pIn[i].e() - pIn[i].restmass() * pIn[i].restmass());
       // }
+      auto hard = std::dynamic_pointer_cast<EAGun>(JetScapeSignalManager::Instance()->GetHardProcessPointer().lock());
+      if (!hard) throw std::runtime_error("eMatter: hard process is not EAGun");
+      double max_vir = vir_factor * hard->GetEventQ2();
 
       if (max_vir <= QS * QS) {
         tQ2 = 0.0;
@@ -921,7 +921,9 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
         el_p0[4] = pIn[i].t();
         HQ_mass = pIn[i].restmass();
 
-        bool hasExited = false;
+        double xEl0[4] = {initR0, initRx, initRy, initRz};
+        double xElExit[4];
+        const double el_exit_time = exit_time_along(xEl0, initVx, initVy, initVz, xElExit);
         for (double el_time = initR0; el_time < time + rounding_error;
              el_time = el_time + el_dt) {
 
@@ -931,9 +933,10 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
           if (!recoil_on)
             continue;
 
-          double boostedTStart = tStart * std::cosh(SpatialRapidity);
-          if (el_time < boostedTStart)
-            continue;
+          // double boostedTStart = tStart * std::cosh(SpatialRapidity);
+          // if (el_time < boostedTStart)
+          //   continue;
+          if (el_time >= el_exit_time) break; // no longer in the nuclear medium
 
           if (abs(pid) == 5)
             continue; // recoil not ready for b quark yet
@@ -1042,10 +1045,8 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
 	    double muSquare= pIn[i].t(); //Virtuality of the parent; Revist this when q-hat is virtuality dependent
       // qhatLoc= GeneralQhatFunction(QhatParametrizationType, tempLoc, sdLoc, alphas, qhat0, enerLoc, muSquare);
 
-      double nuclear_dens = ini->Get_target_nucleon_density_lab(el_dt, el_rx, el_ry, el_rz);
-
-
-
+      //the "1" skips used nucleons, if tracking is off no nucleon is ever marked as used
+      double nuclear_dens = get_target_density(1, el_rx, el_ry, el_rz);
 
       int closestNucIdx = 0;
       //if nucleon tracking is on:
@@ -1054,9 +1055,9 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
         double mindistsq = 999999.;
         double nucx, nucy, nucz, thisdistsq;
         // cout << "time " << el_time << " pos " << el_rx << " " << el_ry << " " << el_rz << " dens " << nuclear_dens << endl;
-        for (int nuci=0; nuci<targA; nuci++) {
+        for (int nuci=0; nuci<nucPos.size(); nuci++) {
           if (ini->GetNucleonUsed(nuci)) continue;
-          ini->GetTargetNucleonPositionsAtt(el_dt, nuci, nucx, nucy, nucz);
+          nucx = nucPos[nuci][1]; nucy = nucPos[nuci][2]; nucz = nucPos[nuci][3];
           thisdistsq = pow(el_rx - nucx, 2.) + pow(el_ry - nucy, 2.) + pow(el_rz - nucz, 2.);
           // cout << "\tnuc " << nuci << " position " << nucx << " " << nucy << " " << nucz << " distsq " << thisdistsq << endl;
           if (thisdistsq < mindistsq) {
@@ -1065,11 +1066,7 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
             mindistsq = thisdistsq;
           }
         }
-        // cout << "closest unused nucleon " << closestNucIdx << " distsq " << mindistsq << endl;
-
-        //remove any contributions to the nuclear density from used nucleons
-        //yes, I did just copy and paste the function from mcglauber
-        nuclear_dens -= get_target_density_to_remove(el_dt, el_rx, el_ry, el_rz);
+        cout << "closest unused nucleon " << closestNucIdx << " distsq " << mindistsq << endl;
       }
 
       else { //no nucleon tracking
@@ -1079,7 +1076,7 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
 
 
       // if (!hasExited && nuclear_dens == 0.) { hasExited = true; cout << "EXITING, VIRT IS " << pIn[i].t() << endl; }
-      if (!hasExited && el_dt >= time_to_exit) { hasExited = true; cout << "EXITING, VIRT IS " << pIn[i].t() << endl; }
+      // if (!hasExited && el_time >= time_to_exit) { hasExited = true; cout << "EXITING, VIRT IS " << pIn[i].t() << endl; }
       // if (el_time < 0.1) { nuclear_dens = 0.; } //no self interaction in the first moment
       // if (ini->GetNucleonUsed(closestNucIdx)) { cout << "EMATTER: USED NUCLEON ALREADY " << closestNucIdx << endl; nuclear_dens = 0.; }
 
@@ -1230,13 +1227,13 @@ void eMatter::DoEnergyLoss(double deltaT, double time, double Q2,
             //Parton::Parton(int label, int id, int stat, const FourVector &p, const FourVector &x)
 
             //check if p < E or p > E for remnant? or can E<0 or E>.938?
-            if (pc2[0] < 0) { cout << "RECOIL ENERGY NEGATIVE " << pc2[0] << endl; exit(-1); return; }
-            if (pc2[0] > 0.938) { cout << "REMNANT ENERGY NEGATIVE " << 0.938-pc2[0] << endl; exit(-1); return; }
-            double psq = pc2[1]*pc2[1] + pc2[2]*pc2[2] + pc2[3]*pc2[3];
-            double eremn = 0.938-pc2[0];
+            if (pc3[0] < 0) { cout << "RECOIL ENERGY NEGATIVE " << pc3[0] << endl; exit(-1); return; }
+            if (pc3[0] > 0.938) { cout << "REMNANT ENERGY NEGATIVE " << 0.938-pc3[0] << endl; exit(-1); return; }
+            double psq = pc3[1]*pc3[1] + pc3[2]*pc3[2] + pc3[3]*pc3[3];
+            double eremn = 0.938-pc3[0];
             // if (eremn > 0.938/2) { cout << "REMNANT HAS MORE THAN HALF ENUC " << eremn << endl; exit(-1); return; }
             // if (eremn*eremn < psq) { cout << "REMNANT ESQ < PSQ " << eremn << " " << psq << endl; exit(-1); return; }
-            FourVector premnant = FourVector(0-pc2[1],0-pc2[2],0-pc2[3],0.938-pc2[0]); //at rest
+            FourVector premnant = FourVector(0-pc3[1],0-pc3[2],0-pc3[3],0.938-pc3[0]); //at rest
 
             int remnant_pid;
             int is_proton;
@@ -4545,13 +4542,18 @@ double eMatter::IntegralPDF(double xB, double a, double b)
 // }
 
 double eMatter::fncQhat(double zeta) {
-  if (in_vac)
-    return (0.0);
-
-  // double avrQhat = qhatTab1D[indexZeta]*VirtualityQhatFunction(QhatParametrizationType, initEner, tscale);
-  double avrQhat = interpolate_pdf_tables(initEner, pPid, 2) * VirtualityQhatFunction(QhatParametrizationType, initEner, tscale);
-  // cout << "!!!!!!!!!!!!!!! fncQhat " << avrQhat << endl;
-  return (avrQhat);
+  if (in_vac) { return 0.0; }
+  // position at light-cone time zeta
+  // zeta = (t + x(t) dot nhat)/sqrt(2)
+  // x(t) = x0 + (t-t0)v
+  // zeta = ((xStart[0] + initRdotV) / std::sqrt(2)) * fmToGeVinv;
+  double t = (zeta*std::sqrt(2.)/fmToGeVinv - initRdotV + initR0*initVdotV) / (1. + initVdotV);
+  double x = initRx + (t-initR0)*initVx;
+  double y = initRy + (t-initR0)*initVy;
+  double z = initRz + (t-initR0)*initVz;
+  double rho = get_target_density(1, x, y, z); // unused nuclear density at the zeta coord
+  return interpolate_pdf_tables(initEner, pPid, 2) * rho
+         * VirtualityQhatFunction(QhatParametrizationType, initEner, tscale);
 }
 
 //////////////////////////////////////////////////////////////////////////////////////
@@ -4581,14 +4583,14 @@ double eMatter::fncQhat(double zeta) {
 // }
 
 double eMatter::fncAvrQhat(double zeta, double tau) {
-
-  if (in_vac)
-    return (0.0);
-
-  double avrQhat = interpolate_pdf_tables(initEner, pPid, 2) * VirtualityQhatFunction(QhatParametrizationType, initEner, tscale);
-  // cout << "!!!!!!!!!!!!!!! fncAvrQhat " << avrQhat << endl;
-  return (avrQhat);
+  if (in_vac) { return 0.0; }
+  if (tau <= 0.) { return fncQhat(zeta); }
+  int nsamp = 10;
+  double sum = 0.;
+  for (int i=0; i<nsamp; i++) { sum += fncQhat(zeta + tau*(i+0.5)/nsamp); }
+  return sum/nsamp;
 }
+
 
 //////////////////////////////////////////////////////////////////////////////////////
 
@@ -5279,6 +5281,9 @@ void eMatter::collPDF22(int CT, double LambdaQCD, double p0[4], double p2[4], do
 
   int ct1_loop, ct2_loop, flag1, flag2;
 
+  const double pmax = 0.938*0.5; // max energy for hard parton
+  const double fnorm = pow(pmax,3.)*exp(-pmax*pmax/var);
+
   flag1 = 0;
   flag2 = 0;
 
@@ -5291,7 +5296,8 @@ void eMatter::collPDF22(int CT, double LambdaQCD, double p0[4], double p2[4], do
   p4[0] = p0[0];
   //************************************************************
 
-    do { 
+    // do { 
+    // for (int i=0; i<4; i++) p0[i] = p4[i]; // restart from the incoming jet each pass
     int ic = 0;
 
     ct1_loop = 0;
@@ -5308,7 +5314,7 @@ void eMatter::collPDF22(int CT, double LambdaQCD, double p0[4], double p2[4], do
            flag2 = 1;
            break;
         }
-        xw = 4.0 * ZeroOneDistribution(*GetMt19937Generator());
+        xw = pmax * ZeroOneDistribution(*GetMt19937Generator());
         razim = 2.0 * M_PI * ZeroOneDistribution(*GetMt19937Generator());
         rcos = 1.0 - 2.0 * ZeroOneDistribution(*GetMt19937Generator());
         rsin = sqrt(1.0 - rcos * rcos);
@@ -5343,8 +5349,8 @@ void eMatter::collPDF22(int CT, double LambdaQCD, double p0[4], double p2[4], do
       } while ((tt < tmin) || (tt > (tmax)) || abs(p2[1]) < 0.1 || abs(p2[2]) < 0.1 ||
                abs(p2[3]) < 0.1);
 
-      f1 = pow(p2[0], 3) * exp(-p2[0]*p2[0]/var) / 0.293;
-      f2 = pow(p2[0], 3) * exp(-p2[0]*p2[0]/var) / 0.293;
+      f1 = pow(p2[0], 3) * exp(-p2[0]*p2[0]/var) / fnorm;
+      f2 = pow(p2[0], 3) * exp(-p2[0]*p2[0]/var) / fnorm;
 
       uu = ss - tt;
 
@@ -5557,7 +5563,7 @@ void eMatter::collPDF22(int CT, double LambdaQCD, double p0[4], double p2[4], do
     //
     transback(vc, p2);
     transback(vc, p0);
-  } while (p2[0]>0.938/2);
+  // } while (p2[0]>0.938/2);
   //************************************************************
   //
   //     calculate qt in the rest frame of medium

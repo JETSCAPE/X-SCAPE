@@ -19,6 +19,8 @@
 #include "HadronizationModule.h"
 #include "Pythia8/Pythia.h"
 #include "JetScapeSignalManager.h"
+#include <memory>
+#include <fstream>
 
 using namespace Jetscape;
 
@@ -43,6 +45,11 @@ public:
                        vector<shared_ptr<Hadron>> &hOut,
                        vector<shared_ptr<Parton>> &pOut);
   void WriteTask(weak_ptr<JetScapeWriter> w);
+
+  int nHadEvents = 0; // total number of events succeeded or failed
+  int nHadFailed = 0; // events where pythia.next() failed
+  std::shared_ptr<std::ofstream> failLog; // event numbers of failed events, shared ptr so copy constructor works
+  void FinishTask();
 
   void GetCircumSphere(std::vector<double> A, std::vector<double> B, std::vector<double> C, std::vector<double> D, double &cx, double &cy, double &cz, double &cr);
   int IsInSphere(double cx, double cy, double cz, double cr, std::vector<double> P);

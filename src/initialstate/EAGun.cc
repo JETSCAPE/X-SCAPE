@@ -42,6 +42,20 @@ void mySettingsParm(Pythia8::Pythia& py, std::string s, int val) {
     cout << "-" << pys.str() << "-" << endl;
 }
 
+double EAGun::SigmaBin(int i) {
+    if (nTried[i] == 0) { return 0.; }
+    return pythia_vec[i]->info.sigmaGen() * double(nAcc[i])/double(nTried[i]);
+}
+
+double EAGun::SigmaBinErr(int i) {
+    if (nAcc[i] == 0) { return 0.; }
+    double eff = double(nAcc[i])/double(nTried[i]); // prob of acceptance
+    double rel2 = (1.-eff) / (eff*nTried[i]); // binomial error
+    double sg = pythia_vec[i]->info.sigmaGen();
+    if (sg>0.) rel2 += pow(pythia_vec[i]->info.sigmaErr()/sg, 2); // pythias error
+    return SigmaBin(i)*sqrt(rel2);
+}
+
 void EAGun::ConfigurePythia(Pythia8::Pythia& py, int idA, unsigned int seed) {
     // Show initialization at INFO level
     py.readString("Init:showProcesses = off");
@@ -222,7 +236,7 @@ void EAGun::InitTask() {
     // breitVir = GetXMLElementInt({"Hard", "EAGun", "breit_vir"});
     // Q2pow = GetXMLElementDouble({"Hard", "EAGun", "Q2_pow"});
     // Q2factor = GetXMLElementDouble({"Hard", "EAGun", "Q2_factor"});
-    initial_virtuality_pT = GetXMLElementInt({"Eloss", "Matter", "initial_virtuality_pT"});
+    initial_virtuality_pT = GetXMLElementInt({"Eloss", "eMatter", "initial_virtuality_pT"});
 
     // DIS parameters
     // kinematic cuts
@@ -276,9 +290,8 @@ void EAGun::InitTask() {
     JSINFO << BOLDYELLOW << "Seeding pythia to " << seed;
 
     //Reading vir_factor from xml for MATTER
-    vir_factor = GetXMLElementDouble({"Eloss", "Matter", "vir_factor"});
+    vir_factor = GetXMLElementDouble({"Eloss", "eMatter", "vir_factor"});
     softMomentumCutoff = GetXMLElementDouble({"Hard", "EAGun", "softMomentumCutoff"});
-    initial_virtuality_pT = GetXMLElementInt({"Eloss", "Matter", "initial_virtuality_pT"});
     if(vir_factor < rounding_error) {
         JSWARN << "vir_factor should not be zero or negative";
         exit(1);
@@ -290,7 +303,7 @@ void EAGun::InitTask() {
             case 0:
                 ConfigurePythia(*py, 2212, seed); break;
             case 1:
-                ConfigurePythia(*py, 2112, seed); break;
+                ConfigurePythia(*py, 2112, seed+1); break;
             default:
                 JSWARN << "unknown pythia idA";
                 exit(1);
@@ -373,7 +386,7 @@ void EAGun::ExecuteTask() {
     Pythia8::Vec4 pProton, peIn, peOut, pPhoton, pProtonNoz, pStruck;
     Pythia8::RotBstMatrix fixedtargBoost, polarRot;
     // Pythia8::Vec4 tmp1,tmp2,tmp3,tmp4;
-    double tmpnu, tmpQ2, W2, x, y;
+    double tmpnu, W2, x, y;
 
     do {
         //go cm frame
@@ -385,6 +398,7 @@ void EAGun::ExecuteTask() {
 
         bool check = py.next();
         if (check==false) continue;
+        nTried[pythiaindex]++;
 
         // getting scattered electron index
         int elecID = 6;
@@ -415,6 +429,7 @@ void EAGun::ExecuteTask() {
         if(tmpQ2 < Q2min or tmpQ2 > Q2max) continue;
         if(W2 < W2min or W2 > W2max) continue;
         if(tmpnu < numin or tmpnu > numax) continue;
+        nKin[pythiaindex]++;
 
         // cout << endl;
         // cout << "BEFORE ROTATION" << endl;
@@ -496,11 +511,9 @@ void EAGun::ExecuteTask() {
             //skipping everything decayed
             if (!particle.isFinal()) continue;
 
-            //catching scattered electron and beam remenants
-            if (particle.isHadron() or particle.isLepton()) {
-                AddHadron(EAGun::PythiaToJSHadron(particle));
-                continue;
-            }
+            //catching scattered electron and beam remnants
+            // note: NOT ADDED YET! we add after event is accepted and we move to target rest frame
+            if (particle.isHadron() or particle.isLepton()) continue;
 
             if (!FSR_on) {
                 // only accept gluons and quarks
@@ -526,6 +539,7 @@ void EAGun::ExecuteTask() {
         // if you want at least 2
         // if (p62.size() < 2) continue;
         if (p62.size() < 1) continue;
+        nAcc[pythiaindex]++;
 
         //now that we have a good struck parton
         //take all of the associated remnants
@@ -603,8 +617,11 @@ void EAGun::ExecuteTask() {
         // }
     } while (!flag62);
 
-    crossSection = py.info.sigmaGen();
-    weight = (double)(pythiaindex); //stupid hack to label p vs n
+    // weighted p/n cross sections
+    crossSection = (targZ * SigmaBin(0) + (targA - targZ) * SigmaBin(1)) / targA;
+    // p/n errors add in quadrature
+    crossSectionErr = sqrt(pow(targZ*SigmaBinErr(0), 2.) + pow((targA-targZ)*SigmaBinErr(1), 2.)) / targA;
+    weight = 1.;
 
     // ofstream fout1;
     // fout1.open("fullrot-qin1-v4-19.txt", std::ios_base::app);
@@ -631,10 +648,27 @@ void EAGun::ExecuteTask() {
         // int randInd = (int)( ZeroOneDistribution(*GetMt19937Generator()) * nucleonPositions.size() );
         // for (int i=0; i<4; i++) { xLoc[i] = nucleonPositions[randInd][i]; }
         xLoc[0] = 0.;
-        ini->GetTargetNucleonPositionsAtt(xLoc[0], nucleonIdx, xLoc[1], xLoc[2], xLoc[3]);
+        std::vector<std::array<double, 4>> nucPos = ini->GetTargetNucleonPositions();
+        for (int i=1; i<4; i++) { xLoc[i] = nucPos[nucleonIdx][i]; }
         ini->SetNucleonUsed(nucleonIdx, 1);
         cout << "EAGUN: USING NUCLEON " << nucleonIdx << " AT T=" << xLoc[0] << " POS " << xLoc[1] << " " << xLoc[2] << " " << xLoc[3] << endl;
     }
+
+    // boosted+rotated outgoing electron kept out of the hadron list
+    eOutRest = peOut;
+
+    // other final-state hadrons of the accepted event in the target rest frame
+    for (int i=3; i<py.event.size(); i++) {
+        Pythia8::Particle &fp = py.event[i];
+        if (!fp.isFinal() || !fp.isHadron()) continue; // exclude leptons
+        if (fp.status() == 63) continue;               // remnants added in p63 loop
+        Pythia8::Vec4 ph = fp.p();
+        ph.rotbst(fixedtargBoost);
+        ph.rotbst(polarRot);
+        AddHadron(make_shared<Hadron>(0, fp.id(), 801,
+                  FourVector(ph.px(), ph.py(), ph.pz(), ph.e()), xLoc));
+    }
+
     // cout << "INITIAL COLLISION IS AT: " << xLoc[0] << " " << xLoc[1] << " " << xLoc[2] << " " << xLoc[3] << endl;
 
     // std::ofstream fdensity;
@@ -719,7 +753,7 @@ void EAGun::ExecuteTask() {
         pRemnant = FourVector(pRmn.px(), pRmn.py(), pRmn.pz(), pRmn.e());
 
         if (remnant.isHadron()) {
-            auto rmn = make_shared<Hadron>(0, remnant.id(), 0, pRemnant, xLoc);
+            auto rmn = make_shared<Hadron>(0, remnant.id(), 801, pRemnant, xLoc);
 
             AddHadron(rmn);
             cout << "Remnant Hadron " << remnant.id() << " " << remnant.status() << " E " << rmn->e() << " MOM " << rmn->px() << " " << rmn->py() << " " << rmn->pz() << endl;
@@ -750,4 +784,16 @@ void EAGun::ExecuteTask() {
     // foutstream << "--" << endl;
     
     VERBOSE(8) << GetNHardPartons();
+}
+
+void EAGun::FinishTask() {
+    for (int i=0; i<2; i++) {
+        cout << "EAGUN SIGMA " << (i==0 ? "p" : "n")
+             << " sigmaGen " << pythia_vec[i]->info.sigmaGen()
+             << " sigmaGenErr " << pythia_vec[i]->info.sigmaErr()
+             << " nTried " << nTried[i] << " nKin " << nKin[i] << " nAcc " << nAcc[i]
+             << " sigmaBin " << SigmaBin(i) << " +- " << SigmaBinErr(i) << " mb" << endl;
+    }
+    cout << "EAGUN SIGMA A Z " << targZ << " A " << targA
+         << " sigmaBinPerNucleon " << crossSection << " +- " << crossSectionErr << " mb" << endl;
 }

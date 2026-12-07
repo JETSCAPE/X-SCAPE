@@ -210,7 +210,7 @@ void MCGlauberWrapper::ResetNucTracking() {
   int pidi=0;
   for (; pidi<targZ; pidi++) { (*nucleonPids)[pidi] = 2212; }
   for (; pidi<targA; pidi++) { (*nucleonPids)[pidi] = 2112; }
-  random_shuffle(nucleonPids->begin(), nucleonPids->end());
+  std::shuffle(nucleonPids->begin(), nucleonPids->end(), *GetMt19937Generator());
 
   for (pidi=0; pidi<targA; pidi++) { (*nucleonUsed)[pidi] = 0; }
 }

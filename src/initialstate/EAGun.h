@@ -64,9 +64,20 @@ private:
 
   int targZ;
   int targA;
+
+  double tmpQ2 = -1.; // for passing the event Q2 to ematter
+  Pythia8::Vec4 eOutRest; // scattered electron in the target rest frame (not passed to SMASH)
+  
+  // per-instance bookkeeping (index 0 = proton, 1 = neutron)
+  long nTried[2] = {0, 0};  // successful pythia.next() calls
+  long nKin[2]   = {0, 0};  // passed the kinematic cuts
+  long nAcc[2]   = {0, 0};  // passed everything (struck parton found) -> events kept
+  double SigmaBin(int i);   // sigma_gen * nAcc/nTried
+  double SigmaBinErr(int i);
   
   void ConfigurePythia(Pythia8::Pythia& py, int idA, unsigned int seed);
   double crossSection, weight;
+  double crossSectionErr = 0.;
 
   std::vector<std::unique_ptr<Pythia8::Pythia>> pythia_vec;
   // std::vector<Pythia8::RotBstMatrix> cmboost_vec;
@@ -92,21 +103,25 @@ public:
 
   void InitTask();
   void ExecuteTask();
+  void FinishTask();
+
+  double GetEventQ2() { return tmpQ2; };
+  FourVector GetScatteredElectron() { return FourVector(eOutRest.px(), eOutRest.py(), eOutRest.pz(), eOutRest.e()); };
 
   // Cross-section information in mb and event weight.
   // double GetSigmaGen() { return info.sigmaGen(); };
   // double GetSigmaErr() { return info.sigmaErr(); };
   // double GetEventWeight() { return info.weight(); };
   double GetSigmaGen() { return crossSection; };
-  double GetSigmaErr() { return 0; };
+  double GetSigmaErr() { return crossSectionErr; };
   double GetEventWeight() { return weight; };
 
-  std::shared_ptr<Hadron> PythiaToJSHadron(Pythia8::Particle &particle){
+  // std::shared_ptr<Hadron> PythiaToJSHadron(Pythia8::Particle &particle){
 
-    std::shared_ptr<Hadron> jshadron = std::make_shared<Hadron>
-      (Hadron(1,particle.id(),801,particle.pT(),particle.eta(),particle.phi(),particle.e(),0));
-    return jshadron;
-  }
+  //   std::shared_ptr<Hadron> jshadron = std::make_shared<Hadron>
+  //     (Hadron(1,particle.id(),801,particle.pT(),particle.eta(),particle.phi(),particle.e(),0));
+  //   return jshadron;
+  // }
 
   Matter matterHelper;
 };
