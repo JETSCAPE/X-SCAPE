@@ -66,7 +66,8 @@ void WriteMusicPeakTemperatureDiagnostics(const Jetscape::EvolutionHistory &bi) 
   // and column-label convention as FnoHydro.cc's companion diagnostic, for
   // direct comparison.
   static const std::vector<std::pair<std::string, double>> eta_targets_def = {
-      {"eta0p0", 0.0}, {"eta1p0", 1.0}, {"eta1p5", 1.5}, {"eta1p875", 1.875}};
+      {"eta0p0", 0.0}, {"eta1p0", 1.0}, {"eta1p5", 1.5}, {"eta1p875", 1.875},
+      {"etaneg2p0", -2.0}, {"eta2p0", 2.0}};
   std::vector<std::pair<std::string, int>> eta_targets;  // (column label, ieta)
   if (!bi.boost_invariant) {
     for (auto &t : eta_targets_def) {
