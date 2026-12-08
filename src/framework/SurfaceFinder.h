@@ -51,10 +51,6 @@ class SurfaceFinder {
   /// @brief Flag indicating whether the hydrodynamic medium is boost invariant.
   bool boost_invariant;
 
-  /// @brief Skip scanning any tau below this value (warm-up exclusion for
-  /// still-forming, pre-thermalization fields). -1 means no skip.
-  Jetscape::real tau_start;
-
   /// @brief List of surface cells that form the identified hypersurface.
   std::vector<SurfaceCellInfo> surface_cell_list;
 
@@ -81,8 +77,7 @@ class SurfaceFinder {
    * @return A fully populated `SurfaceCellInfo` object representing the surface
    * element.
    */
-  SurfaceFinder(const Jetscape::real T_in, const EvolutionHistory &bulk_data,
-               const Jetscape::real tau_start_in = -1.);
+  SurfaceFinder(const Jetscape::real T_in, const EvolutionHistory &bulk_data);
 
   /**
    * @brief Destructor for the `SurfaceFinder` class.

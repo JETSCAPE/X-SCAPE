@@ -200,14 +200,6 @@ class MpiMusic : public FluidDynamics {
                                          //!< collect_freeze_out_surface). Off by
                                          //!< default -- opt-in via
                                          //!< <Hydro><MUSIC><use_framework_surface_finder>.
-  Jetscape::real framework_surface_finder_tau_start_;  //!< [fm/c] early-time
-                                         //!< warm-up exclusion passed to the
-                                         //!< generic SurfaceFinder when
-                                         //!< use_framework_surface_finder_ is
-                                         //!< set, mirroring MUSIC's own
-                                         //!< iFreezeStart (see
-                                         //!< MUSIC::get_freezeout_tau_start()).
-                                         //!< -1 means "not yet computed".
 
   int flag_preEq_output_evo_to_memory;
   int flag_output_evo_to_file;

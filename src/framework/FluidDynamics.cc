@@ -228,14 +228,8 @@ void FluidDynamics::CollectHeader(weak_ptr<JetScapeWriter> w) {
  */
 void FluidDynamics::FindAConstantTemperatureSurface(
     Jetscape::real T_sw, std::vector<SurfaceCellInfo> &surface_cells) {
-  FindAConstantTemperatureSurface(T_sw, surface_cells, -1.);
-}
-
-void FluidDynamics::FindAConstantTemperatureSurface(
-    Jetscape::real T_sw, std::vector<SurfaceCellInfo> &surface_cells,
-    Jetscape::real tau_start) {
   std::unique_ptr<SurfaceFinder> surface_finder_ptr(
-      new SurfaceFinder(T_sw, bulk_info, tau_start));
+      new SurfaceFinder(T_sw, bulk_info));
   surface_finder_ptr->Find_full_hypersurface();
   surface_cells = surface_finder_ptr->get_surface_cells_vector();
   JSINFO << "number of surface cells: " << surface_cells.size();

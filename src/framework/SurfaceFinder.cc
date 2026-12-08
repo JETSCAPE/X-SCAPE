@@ -52,16 +52,10 @@ namespace Jetscape {
  * element.
  */
 SurfaceFinder::SurfaceFinder(const Jetscape::real T_in,
-                             const EvolutionHistory &bulk_data,
-                             const Jetscape::real tau_start_in)
+                             const EvolutionHistory &bulk_data)
     : bulk_info(bulk_data) {
   T_cut = T_in;
-  tau_start = tau_start_in;
   JSINFO << "Find a surface with temperature T = " << T_cut;
-  if (tau_start > 0.) {
-    JSINFO << "Skipping tau < " << tau_start
-           << " fm/c (warm-up exclusion for still-forming fields).";
-  }
   boost_invariant = bulk_info.is_boost_invariant();
   if (boost_invariant) {
     JSINFO << "Hydro medium is boost invariant.";
@@ -227,7 +221,6 @@ void SurfaceFinder::Find_full_hypersurface_3D() {
         for (int j = 0; j < ny; j++) {
           // loop over time evolution
           auto tau_local = grid_tau0 + (itime + 0.5) * grid_dt;
-          if (tau_start > 0. && tau_local < tau_start) continue;
 
           // loops over the transverse plane
           auto x_local = grid_x0 + (i + 0.5) * grid_dx;
@@ -439,7 +432,6 @@ void SurfaceFinder::Find_full_hypersurface_4D() {
           for (int j = 0; j < ny; j++) {
             // loop over time evolution
             auto tau_local = grid_tau0 + (itime + 0.5) * grid_dt;
-            if (tau_start > 0. && tau_local < tau_start) continue;
 
             auto eta_local = grid_eta0 + (l + 0.5) * grid_deta;
             // loops over the transverse plane
