@@ -14,7 +14,7 @@
 ##############################################################################
 
 # using a commit from the iSS repository that is compatible with the current X-SCAPE version
-# (jhputschke/iSS sampling_omp: chunshen1987/iSS XSCAPE d242555 + the FSSW yield-loop
+# (glacier-hic/iSS, until 2026-12 jhputschke/iSS, sampling_omp: chunshen1987/iSS XSCAPE d242555 + the FSSW yield-loop
 # speed-ups + correlated sampling (iSS_optim) + decays of the SMASH hadron list and the
 # undecayed primaries (decay_smash_list, keep_primaries; branch smash_ready) + the
 # correlated sampling and the surface preparation on OpenMP threads (OMP_NUM_THREADS),
@@ -26,7 +26,7 @@
 folderName="iSS"
 commitHash="fdf50d39eb4d00dbc320d0f1b99e4c0aabfac2ed"
 
-git clone https://github.com/jhputschke/iSS -b wake_in_2d iSS
+git clone https://github.com/glacier-hic/iSS -b wake_in_2d iSS
 cd $folderName
 git checkout $commitHash
 

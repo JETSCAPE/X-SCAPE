@@ -68,7 +68,8 @@ folderName="music4gpu"
 # (both opt-in, Metal and CUDA); the Metal buffers of both released (no ARC)
 commitHash="a4fd188fa3aba1afe11d237c454b9e14f47ecef0"
 
-git clone https://github.com/jhputschke/MUSIC4GPU.git -b XSCAPE $folderName
+# (MUSIC4GPU moved from jhputschke to glacier-hic in 2026-12; same branches and commits)
+git clone https://github.com/glacier-hic/MUSIC4GPU.git -b XSCAPE $folderName
 cd $folderName
 git checkout $commitHash
 cd EOS

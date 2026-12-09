@@ -13,7 +13,9 @@
 # See COPYING for details.
 ###############################################################################
 
-# Clone js-contrib into external_packages/js-contrib
+# Clone js-contrib (v1.9, with PyJetscape) into external_packages/js-contrib: the branch main of
+# glacier-hic/glacier-contrib, where jhputschke/js-contrib moved (GLACIER, 2026-12); the
+# repository's other branch, glacier, is GLACIER's contribs without PyJetscape.
 # Use with: cmake -DUSE_JS_CONTRIB=ON [-DUSE_JS_FNO_HYDRO=ON] [-DUSE_JS_PYJETSCAPE=ON]
 
 folderName="js-contrib"
@@ -23,4 +25,4 @@ if [ -d "$folderName" ]; then
   exit 0
 fi
 
-git clone https://github.com/jhputschke/js-contrib.git "$folderName"
+git clone -b main https://github.com/glacier-hic/glacier-contrib.git "$folderName"
